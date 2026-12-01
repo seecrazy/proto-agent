@@ -1,0 +1,3 @@
+# 统一 LF：仓库内解析（技能 frontmatter、逐字 edit_file、文本对比）
+# 对行尾敏感；Windows 检出为 CRLF 会让运行时与测试全链路失败。
+* text=auto eol=lf

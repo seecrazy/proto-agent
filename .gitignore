@@ -16,3 +16,4 @@ node_modules/
 .proto-console/
 .DS_Store
 
+.venv-win/

@@ -201,7 +201,7 @@ python -m pytest -q       # 默认不启用真实 Xcode 构建；完整验证见
 python3 -m proto.demo     # 12 段全链路演示：锚定→调制→毒化拒收→评估→审批→进化两轨→自驱执行→审计
 ```
 
-要求 Python ≥ 3.9。
+要求 Python ≥ 3.9。**Windows**：M90 起可运行（`.venv-win` + 同样命令；执行后端/测试边界见 [交接文档](docs/HANDOFF.md)）。
 
 ## 模块地图
 

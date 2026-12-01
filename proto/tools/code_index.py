@@ -97,7 +97,7 @@ class CodeIndex:
         target = self.path(path.relative_to(self.root), follow_final_symlink=follow_final_symlink)
         if follow_final_symlink:
             target = target.resolve()
-        fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         with os.fdopen(fd, "rb") as stream:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise ValueError("not_regular_source")

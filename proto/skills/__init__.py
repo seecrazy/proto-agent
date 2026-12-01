@@ -19,7 +19,8 @@ def _load(name):
         payload = stream.read(_MAX_BYTES + 1)
     if len(payload) > _MAX_BYTES:
         raise ValueError("skill_too_large")
-    opening, metadata, body = payload.decode("utf-8").split("---\n", 2)
+    # CRLF 容错：Windows 检出/编辑的技能文件不应让 frontmatter 解析失败
+    opening, metadata, body = payload.decode("utf-8").replace("\r\n", "\n").split("---\n", 2)
     header = dict(line.split(": ", 1) for line in metadata.splitlines())
     if opening or header.get("name") != name or not header.get("description") or not body.strip():
         raise ValueError("invalid_skill")

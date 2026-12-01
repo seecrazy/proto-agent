@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 try:
@@ -16,6 +17,17 @@ except ImportError:  # pragma: no cover - Windows fallback
 
 
 def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        # Windows 的 os.kill(pid, 0) 不是探测——除 CTRL_* 外任何信号都走
+        # TerminateProcess 无条件终止目标。探测用 OpenProcess(SYNCHRONIZE)。
+        import ctypes
+        handle = ctypes.windll.kernel32.OpenProcess(0x00100000, False, pid)
+        if not handle:
+            return False
+        ctypes.windll.kernel32.CloseHandle(handle)
+        return True
     try:
         os.kill(pid, 0)
         return True
@@ -52,6 +64,12 @@ class InstanceLock:
                 old_pid = 0
             if old_pid and _pid_alive(old_pid):
                 return False   # 严格：持有者存活（含自身路径重入）即拒绝
+            # 持有者已死或内容损坏（断电/被杀残留）：回收陈旧锁后重建。
+            # 此前缺这一步，Windows 上重启必撞 FileExistsError。
+            try:
+                self._path.unlink()
+            except OSError:
+                return False
         fd = os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         os.write(fd, str(os.getpid()).encode("utf-8"))
         os.close(fd)

@@ -51,6 +51,23 @@ def _limit_resources():
         pass
 
 
+def _child_env(tmp: str) -> Dict:
+    """清洁子进程环境。Windows 必须带上 SystemRoot 等，否则子进程
+    （包括 python.exe 自身）初始化即失败；临时目录按平台习惯同时给
+    TMPDIR 与 TMP/TEMP。"""
+    env = {"PATH": os.environ.get("PATH", os.defpath),
+           "HOME": tmp, "TMPDIR": tmp}
+    if os.name == "nt":
+        for key in ("SystemRoot", "SYSTEMDRIVE", "COMSPEC", "PATHEXT",
+                    "PROCESSOR_ARCHITECTURE", "USERPROFILE"):
+            value = os.environ.get(key)
+            if value:
+                env[key] = value
+        env["TMP"] = tmp
+        env["TEMP"] = tmp
+    return env
+
+
 def sweep_build_artifacts(projects_root: Path, keep: int = 3) -> List[str]:
     """M89：构建目录可再生，超量即删最旧的。
 
@@ -84,18 +101,30 @@ def _run_bounded(cmd, cwd, env, timeout_s):
     生产实证：subprocess.run 超时只杀直接子进程，孙进程（xcodebuild 的子
     xcodebuild/xctest）继承管道并存活——管道不关、结果不返回（1747s 不归），
     泄漏的孙进程还会和下一条命令抢模拟器。命令放进独立会话：超时 killpg
-    整组清掉，排障 killpg 也不会误伤控制台自己（曾把控制台连带杀掉）。"""
+    整组清掉，排障 killpg 也不会误伤控制台自己（曾把控制台连带杀掉）。
+
+    平台边界：preexec_fn/start_new_session/killpg 是 POSIX 语义，Windows
+    上不存在（也不允许 preexec_fn）——退化为直接子进程 kill，孙进程清理
+    依赖超时后的管道关闭分支。"""
+    posix = os.name == "posix"
     proc = subprocess.Popen(
         cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        env=env, preexec_fn=_limit_resources, start_new_session=True)
+        env=env,
+        preexec_fn=_limit_resources if posix else None,
+        start_new_session=posix)
     try:
         out, err = proc.communicate(timeout=timeout_s)
         return proc.returncode, out, err, False
     except subprocess.TimeoutExpired:
         timed_out = True
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError, OSError):
+        killed = False
+        if posix:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+                killed = True
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+        if not killed:
             try:
                 proc.kill()
             except (ProcessLookupError, OSError):
@@ -440,8 +469,7 @@ class CodeTools:
             script = os.path.join(tmp, "snippet.py")
             with open(script, "w", encoding="utf-8") as f:
                 f.write(code)
-            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                   "HOME": tmp, "TMPDIR": tmp}
+            env = _child_env(tmp)
             if backend == "runsc":
                 cmd = [shutil.which("runsc") or "runsc", "do",
                        sys.executable, script]
@@ -567,9 +595,8 @@ class CodeTools:
         argv = _patch_xcodebuild_flag(argv)
         args = {"backend": backend, "command": [name] + argv[1:]}
         with tempfile.TemporaryDirectory(prefix="proto-cmd-") as tmp:
-            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                   "HOME": tmp, "TMPDIR": tmp,
-                   "PROTO_PROJECT_ROOT": str(self.root.resolve())}
+            env = _child_env(tmp)
+            env["PROTO_PROJECT_ROOT"] = str(self.root.resolve())
             inner = [executable] + argv[1:]
             if backend == "runsc":
                 cmd = [launcher, "do"] + inner

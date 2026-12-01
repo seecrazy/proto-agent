@@ -6,12 +6,16 @@ import os
 import re
 import stat
 from contextlib import contextmanager
+from pathlib import Path
 
 
 MAX_OUTPUTS = 4
 MAX_OUTPUT_BYTES = 16 * 1024
-_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-_FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+# 平台降级口径与 engineering/execution_log 一致：无该旗标的平台取 0，
+# dir_fd 链在 Windows 等平台由 _directory 的路径分支替代。
+_DIRECTORY_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+_FILE_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+_SUPPORTS_DIR_FD = os.open in os.supports_dir_fd
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _RUN_ID = re.compile(r"[0-9a-f]{32}\Z")
 
@@ -65,15 +69,30 @@ def valid_approved_plan(plan):
 
 @contextmanager
 def _directory(root, parts):
-    fd = os.open(root, _DIRECTORY_FLAGS)
-    try:
-        for part in parts:
-            child = os.open(part, _DIRECTORY_FLAGS, dir_fd=fd)
+    """产出 (目录 fd 或 None, 目录 Path 或 None)。
+
+    POSIX 走 dir_fd 链防 TOCTOU；无 dir_fd 的平台（Windows）退化为逐级
+    符号链接检查 + is_dir 校验，调用方按路径打开文件——O_NOFOLLOW 旗标
+    在这些平台本就取 0，降级口径与全库 getattr 写法一致。"""
+    if _SUPPORTS_DIR_FD:
+        fd = os.open(root, _DIRECTORY_FLAGS)
+        try:
+            for part in parts:
+                child = os.open(part, _DIRECTORY_FLAGS, dir_fd=fd)
+                os.close(fd)
+                fd = child
+            yield fd, None
+        finally:
             os.close(fd)
-            fd = child
-        yield fd
-    finally:
-        os.close(fd)
+    else:
+        folder = Path(root)
+        for part in parts:
+            folder = folder / part
+            if folder.is_symlink():
+                raise OSError("symlinked output directory")
+        if parts and not folder.is_dir():
+            raise FileNotFoundError(str(folder))
+        yield None, folder
 
 
 class OutputEvidence:
@@ -103,8 +122,9 @@ class OutputEvidence:
         parts = self.project + path.split("/")
         self._allowed(parts)
         try:
-            with _directory(self.root, parts[:-1]) as parent:
-                fd = os.open(parts[-1], _FILE_FLAGS, dir_fd=parent)
+            with _directory(self.root, parts[:-1]) as (parent, folder):
+                fd = (os.open(parts[-1], _FILE_FLAGS, dir_fd=parent) if parent is not None
+                      else os.open(folder / parts[-1], _FILE_FLAGS))
                 try:
                     if not stat.S_ISREG(os.fstat(fd).st_mode):
                         raise EvidenceError("output_not_regular")

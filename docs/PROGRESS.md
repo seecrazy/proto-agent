@@ -2,6 +2,20 @@
 
 > 当前完整方案统一阅读 [DESIGN.md](DESIGN.md)。本文件只记录里程碑、实现状态与验证证据，不作为第二份设计。
 
+## M90 — Windows 平台适配与自主性监督实验（2026-12-01，服务 G4/G5：换机不换命，监督可复现）
+
+- **背景**：仓库首次在 Windows 11（Python 3.14.10）上整体运行。原状：`proto.runtime.agent`/`proto.web` **导入即崩**（`plan_evidence.py` 模块级 `os.O_DIRECTORY|O_NOFOLLOW` 在 Windows 不存在），61 个测试文件无法收集；CRLF 检出使技能 frontmatter 解析全链路失败。
+- **修复**（详见 [HANDOFF.md §4](HANDOFF.md)）：POSIX 旗标 getattr 降级 + `_directory` 无 dir_fd 平台路径分支；`_run_bounded` 平台分支（Windows 无 preexec/killpg，孙进程清理靠管道关闭）；子进程环境补 `SystemRoot`（缺它 python.exe 无法初始化）；技能解析 CRLF 容错；新增 `.gitattributes`（`* text=auto eol=lf`）；**单实例锁两 bug**——陈旧锁不回收（重启必撞 FileExistsError，M87 断电残留的 Windows 形态）与 `_pid_alive` 用 `os.kill(pid,0)`（Windows 上是 TerminateProcess，会真杀探测目标，改 `OpenProcess(SYNCHRONIZE)`）。
+- **测试**：`python -m pytest -q`（Windows，Python 3.14.10）＝**1362 passed / 72 failed / 45 skipped**。失败三类：①沙盒/执行类（evolution/stage7/m16 等）在无 POSIX 沙盒的 Windows 上**按设计失败关闭**；②符号链接安全用例需开发者模式（WinError 1314，未做平台 skip 标记）；③执行依赖的衍生断言。macOS 基线 1475 passed 不受影响（未重跑 macOS 环境，本轮改动全部平台分支或新增文件）。
+- **自主性监督实验**（人设=全栈软件开发专家，autonomy=auto，智谱 GLM-5.3/flash，数据目录 `proto-win-lab`）：
+  1. 聊天态问「你运行在什么操作系统上」→ **诚实答不知道**（只确认时区，拒绝用时区推断 OS，请求执行探针）——与代码一致：`self_fact_prompt` 无平台事实。
+  2. 执行态第 0 步即提交环境探针（`platform.platform()`+26 工具 which）；批准后实证 **Windows-11-10.0.26300-SP0/AMD64**，写出 env-report.txt，并据此改选型：「swift/xcodebuild 不适用、node 缺失 → 纯 Python 标准库 CLI + JSON」。**人设→行为可追溯**。
+  3. 默认执行后端下发现 **approve-then-refuse 缺陷**：后端 `none` 时 run_python/run_command 仍按 owner_only 进审批队列，主人批准后工具内部再拒 `execution_disabled`——浪费主人审批也不诚实，已登记待修。
+  4. Windows 无沙盒 → `subprocess` 模式下**每次代码执行都要主人批准**（owner_only），自主性被结构性截断为「主人逐命令把关」；本轮实验共人工批准 8 次探针/运行类动作。
+  5. 模型侧 `model_invalid_response` 多次触发熔断与 `needs_reconciliation`；M84 对账路由（confirmed+continue_safe+generation）实测可恢复，M81 自动续航在纯模型失败上工作。
+  6. 交付进度（截至本轮记录）：学习/设计目标落盘 env-report+README 选型；实现目标写出 main.py（CLI 备忘录）/requirements/verify.py 并真实运行持久化（notes.json 有其自测数据）；验证/就绪交付阶段进行中。**结论：Windows 上能推进到可运行的自证产物，但独立验收门与零介入交付未在本窗内完成**——主因是逐命令审批与模型不稳，而非规划/编码能力。
+- **文档**：新增 [HANDOFF.md](HANDOFF.md)（接手者操作手册：跑起来/代码地图/Windows 边界/实验现场/下一步）。
+
 ## M89 — 构建目录保留策略（2026-12-01，服务 G4/G6：磁盘不是无限资源）
 
 - **生产实证**：专家每次交付隔离验证都会新建 `-derivedDataPath .proto-build-*`，旧构建目录只增不删，累计 26 个目录把整盘写到 ENOSPC，导致测试与控制台同时崩溃。

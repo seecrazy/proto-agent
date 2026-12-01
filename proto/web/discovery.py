@@ -25,7 +25,9 @@ def desktop_proof(key: bytes, challenge: str) -> str:
 def _publish(directory: Path, server) -> Path:
     directory.mkdir(mode=0o700, exist_ok=True)
     info = directory.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+    # 属主校验是 POSIX 语义（Windows 无 uid）；权限位在 Windows 上仅只读标志。
+    if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077 or (
+            os.name == "posix" and info.st_uid != os.getuid()):
         raise PermissionError("unsafe console discovery directory")
     record = directory / DESKTOP_RECORD
     with tempfile.NamedTemporaryFile(dir=directory, mode="w", encoding="utf-8", delete=False) as file:

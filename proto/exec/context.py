@@ -54,7 +54,7 @@ def load_instructions(context, relative="", directory=False):
             if source.is_symlink():
                 raise ContextError(f"instruction_symlink_rejected:{key}")
             try:
-                fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                fd = os.open(source, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
                 try:
                     if not stat.S_ISREG(os.fstat(fd).st_mode):
                         raise ContextError(f"instruction_not_regular:{key}")
