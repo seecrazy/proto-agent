@@ -31,7 +31,8 @@ from proto.exec.agentic import AgenticLoop  # noqa: E402
 from proto.runtime.agent import ProtoAgent  # noqa: E402
 from tests.test_engineering_skills import ScriptedEngineer  # noqa: E402
 
-QUOTA = {"error": {"code": 1310, "message": "您已达到每周/每月使用上限，您的限额将在 2026-11-28 18:59:13 重置。"}}
+RESET_AT = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() + 7 * 86400))  # 永远在未来：写死日期会在那天之后悄悄变红
+QUOTA = {"error": {"code": 1310, "message": "您已达到每周/每月使用上限，您的限额将在 " + RESET_AT + " 重置。"}}
 
 
 def http_error(status, payload, headers=None):
@@ -39,8 +40,8 @@ def http_error(status, payload, headers=None):
     return urllib.error.HTTPError("https://provider.invalid/v1/x", status, "private", headers or {}, io.BytesIO(body))
 
 
-def reset_epoch(text="2026-11-28 18:59:13"):
-    return time.mktime(time.strptime(text, "%Y-%m-%d %H:%M:%S"))
+def reset_epoch(text=None):
+    return time.mktime(time.strptime(text or RESET_AT, "%Y-%m-%d %H:%M:%S"))
 
 
 def classify(status, payload, headers=None):
@@ -144,7 +145,7 @@ def test_dead_member_is_quarantined_and_the_live_member_takes_over(tmp_path, pro
     assert complete(agent) == "live-online"                 # 之后 dead 直接跳过，不再发请求
     assert provider.models == ["dead", "live", "live"]
     notes = [text for text in agent._inbox if "额度" in text]
-    assert len(notes) == 1 and "11-28" in notes[0] and "dead" in notes[0]
+    assert len(notes) == 1 and "才恢复" in notes[0] and "dead" in notes[0]
     assert "PRIVATE" not in notes[0] and "key-dead" not in notes[0]
     provider.responses["live"] = (429, "40")
     with pytest.raises(ModelPressureWait) as blocked:

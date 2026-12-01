@@ -11,6 +11,7 @@ import difflib
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,68 @@ def _limit_resources():
         resource.setrlimit(resource.RLIMIT_CPU, (10, 10))
     except Exception:
         pass
+
+
+def sweep_build_artifacts(projects_root: Path, keep: int = 3) -> List[str]:
+    """M89：构建目录可再生，超量即删最旧的。
+
+    生产实证：专家一次交付会开一串独立 derivedData（取证要隔离），26 个
+    .proto-build-* 把 245G 盘写满——ENOSPC 连控制台都会死。证据 xcresult 由
+    -resultBundlePath 另存在工位顶层，不依赖构建目录存活，删旧目录不毁证据。"""
+    removed: List[str] = []
+    if not projects_root.is_dir():
+        return removed
+    for project in projects_root.iterdir():
+        if not project.is_dir():
+            continue
+        try:
+            dirs = [entry for entry in project.iterdir()
+                    if entry.is_dir() and entry.name.startswith(".proto-build-")]
+        except OSError:
+            continue
+        dirs.sort(key=lambda entry: entry.stat().st_mtime, reverse=True)
+        for entry in dirs[max(keep, 0):]:
+            try:
+                shutil.rmtree(entry, ignore_errors=True)
+                removed.append(entry.name)
+            except OSError:
+                continue
+    return removed
+
+
+def _run_bounded(cmd, cwd, env, timeout_s):
+    """跑一条命令，超时整组杀（M88）。
+
+    生产实证：subprocess.run 超时只杀直接子进程，孙进程（xcodebuild 的子
+    xcodebuild/xctest）继承管道并存活——管道不关、结果不返回（1747s 不归），
+    泄漏的孙进程还会和下一条命令抢模拟器。命令放进独立会话：超时 killpg
+    整组清掉，排障 killpg 也不会误伤控制台自己（曾把控制台连带杀掉）。"""
+    proc = subprocess.Popen(
+        cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env=env, preexec_fn=_limit_resources, start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout_s)
+        return proc.returncode, out, err, False
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                proc.kill()
+            except (ProcessLookupError, OSError):
+                pass
+        try:
+            out, err = proc.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            for stream in (proc.stdout, proc.stderr):    # 组外还有握管道的
+                try:
+                    if stream:
+                        stream.close()
+                except OSError:
+                    pass
+            out, err = b"", b""
+        return -1, out, err, timed_out
 
 
 # M82：iOS 模拟器测试通道用到的本机 IPC 原语。都是进程间通信，不是 TCP/IP，
@@ -388,17 +451,12 @@ class CodeTools:
                        sys.executable, script]
             else:
                 cmd = [sys.executable, script]
-            try:
-                proc = subprocess.run(
-                    cmd, cwd=self.root, timeout=timeout_s,
-                    capture_output=True,
-                    env=env,
-                    preexec_fn=_limit_resources)
-                return self._command_result(proc.returncode, proc.stdout, proc.stderr,
-                                            directory=self.root, backend=backend)
-            except subprocess.TimeoutExpired:
+            returncode, out, err, timed_out = _run_bounded(cmd, self.root, env, timeout_s)
+            if timed_out:
                 return {"exit": -1, "stdout": "", "stderr": "timeout",
                         "timeout": True, "backend": backend}
+            return self._command_result(returncode, out, err,
+                                        directory=self.root, backend=backend)
 
     def run_command(self, argv: List[str], cwd: str = "",
                     timeout_s: int = 120) -> Dict:
@@ -438,6 +496,9 @@ class CodeTools:
         program, rest = _xcodebuild_parts(argv)
         testing = (program == "xcodebuild" and bool(XCODE_TEST_ACTIONS & set(rest))
                    and not (XCODE_INFO_FLAGS & set(rest)))
+        if program == "xcodebuild":
+            # M89：开跑前先把旧构建目录清到最新 3 个——磁盘写满会带死整个控制台。
+            sweep_build_artifacts(self.root / "projects")
         try:
             timeout_s = int(timeout_s)
         except (TypeError, ValueError):
@@ -517,15 +578,12 @@ class CodeTools:
             else:
                 cmd = inner
             try:
-                proc = subprocess.run(
-                    cmd, cwd=directory, timeout=timeout_s,
-                    capture_output=True, env=env, preexec_fn=_limit_resources)
+                returncode, out, err, timed_out = _run_bounded(cmd, directory, env, timeout_s)
                 return self._command_result(
-                    proc.returncode, proc.stdout, proc.stderr, directory=directory,
-                    reason="nonzero_exit" if proc.returncode else "", **args)
-            except subprocess.TimeoutExpired as exc:
-                return self._command_result(-1, exc.stdout, exc.stderr, directory=directory,
-                                            timeout=True, reason="timeout", **args)
+                    returncode, out, err, directory=directory,
+                    timeout=timed_out,
+                    reason="timeout" if timed_out else ("nonzero_exit" if returncode else ""),
+                    **args)
             except (OSError, subprocess.SubprocessError) as exc:
                 return rejected("launch_failed", str(exc)[:300], backend)
 

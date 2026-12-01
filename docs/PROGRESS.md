@@ -2,6 +2,19 @@
 
 > 当前完整方案统一阅读 [DESIGN.md](DESIGN.md)。本文件只记录里程碑、实现状态与验证证据，不作为第二份设计。
 
+## M89 — 构建目录保留策略（2026-12-01，服务 G4/G6：磁盘不是无限资源）
+
+- **生产实证**：专家每次交付隔离验证都会新建 `-derivedDataPath .proto-build-*`，旧构建目录只增不删，累计 26 个目录把整盘写到 ENOSPC，导致测试与控制台同时崩溃。
+- **修复**（`proto/tools/codetools.py` `sweep_build_artifacts`）：`run_command` 每次调用 `xcodebuild` 前，自动清扫 `projects/*/.proto-build-*`，按 mtime 仅保留最新 3 个，其余可再生构建目录直接清理；独立存放在工位顶层的 `.proto-result-*.xcresult` 测试回执与源码目录不受影响。同时修复 `tests/test_m83_model_blocking.py` 硬编码过期日期夹具（改为动态 `now + 7d`）及 `test_m80`/`test_m82` 的 `_run_bounded` 桩迁移。
+- **测试**：`tests/test_m88_process_group_timeout.py` 新增清扫保留策略与 `xcodebuild` 触发门禁两项用例；全量测试 **1475 passed, 5 skipped（退出码 0）**。
+
+## M88 — 命令超时强制到进程组（2026-11-30 21:15，服务 G4/G2：超时不是建议，是护栏）
+
+- **生产实证**：`xcodebuild test` 步骤 elapsed **1747s** 远超 900s 上限仍不返回。机制：`subprocess.run` 超时只 SIGKILL 直接子进程，xcodebuild 的孙进程（子 xcodebuild/xctest）继承 stdout/stderr 管道并存活——测试实测超时虽返回（macOS 下 communicate 在直接子进程被收尸后返回）但**孙进程泄漏存活**，继续占着模拟器和构建锁，与下一条命令相撞（当晚两次 xcodebuild 并存把 xcresult 跑成残包、CoreSimulator 一度卡死到 simctl 都挂）。连带事故：排障 `killpg` 时发现命令与控制台**同进程组**（没有独立会话），整组杀把控制台也带走——重启后恢复扫描+reconcile 闭环照常工作。
+- **修复**（`proto/tools/codetools.py` `_run_bounded`）：run_command 与 run_python 共用有界执行器——命令 `start_new_session=True` 放进独立会话；超时 `os.killpg` 整组 SIGKILL（杀不掉时兜底 proc.kill；20s 后管道仍被组外进程握住则直接关管道，执行循环绝不陪葬）。
+- **测试**：tests/test_m88_process_group_timeout.py——孙进程握管道时超时 25s 内返回且 `pgrep` 无残留；run_python 同款；命令进程组≠控制台进程组（排障 killpg 永不误伤）。M82 的 fake_runner 桩从 `subprocess.run` 迁到 `_run_bounded`。
+- **教训**：杀进程前先 `ps -o pgid` 对齐组归属；「勿拿生产做测试」的碰撞成本这回付了两次（残包 xcresult + CoreSimulator 卡死）。
+
 ## M87 — 断电五天后的恢复与 XCUITest 首次真实执行（2026-11-30 20:00，主人令「继续」）
 
 - **现场**：机器 11-25 07:08 后断电，控制台死 5 天（proto.lock 残留 PID 44601）。20:07 重启生产，恢复扫描自动发现崩溃时在跑的 run 并以 safe_resume_ready 续跑——M84/M81 的恢复链路在真实断电上通过（G4 证据）。停摆前的进展完好：专家 11-24 深夜到 11-25 早晨连续多片非零产出，模拟器截图 4 张、xcresult 回执落盘。

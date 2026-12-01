@@ -241,11 +241,10 @@ class TestSandboxedSwiftFlags:
                             classmethod(lambda cls: "sandbox-exec"))
         captured = {}
 
-        def fake_run(cmd, **kwargs):
+        def fake_run(cmd, cwd, env, timeout_s):
             captured["cmd"] = cmd
-            class P: returncode = 0; stdout = b""; stderr = b""
-            return P()
-        monkeypatch.setattr(ct.subprocess, "run", fake_run)
+            return 0, b"", b"", False
+        monkeypatch.setattr(ct, "_run_bounded", fake_run)
         monkeypatch.setattr(ct.shutil, "which", lambda n: f"/usr/bin/{n}")
         tools = CodeTools(tmp_path)
         result = tools.run_command(["xcrun", "swift", "build"], cwd=".")
@@ -259,10 +258,9 @@ class TestSandboxedSwiftFlags:
         monkeypatch.setattr(CodeTools, "execution_backend",
                             classmethod(lambda cls: "sandbox-exec"))
 
-        def fake_run(cmd, **kwargs):
-            class P: returncode = 0; stdout = b""; stderr = b""
-            return P()
-        monkeypatch.setattr(ct.subprocess, "run", fake_run)
+        def fake_run(cmd, cwd, env, timeout_s):
+            return 0, b"", b"", False
+        monkeypatch.setattr(ct, "_run_bounded", fake_run)
         monkeypatch.setattr(ct.shutil, "which", lambda n: f"/usr/bin/{n}")
         tools = CodeTools(tmp_path)
         result = tools.run_command(["xcrun", "swiftc", "-typecheck", "A.swift"], cwd=".")
@@ -274,10 +272,9 @@ class TestSandboxedSwiftFlags:
         monkeypatch.setattr(CodeTools, "execution_backend",
                             classmethod(lambda cls: "sandbox-exec"))
 
-        def fake_run(cmd, **kwargs):
-            class P: returncode = 0; stdout = b""; stderr = b""
-            return P()
-        monkeypatch.setattr(ct.subprocess, "run", fake_run)
+        def fake_run(cmd, cwd, env, timeout_s):
+            return 0, b"", b"", False
+        monkeypatch.setattr(ct, "_run_bounded", fake_run)
         monkeypatch.setattr(ct.shutil, "which", lambda n: f"/usr/bin/{n}")
         tools = CodeTools(tmp_path)
         r1 = tools.run_command(["swift", "build", "--disable-sandbox"], cwd=".")
@@ -291,10 +288,9 @@ class TestSandboxedSwiftFlags:
         monkeypatch.setattr(CodeTools, "execution_backend",
                             classmethod(lambda cls: "subprocess"))
 
-        def fake_run(cmd, **kwargs):
-            class P: returncode = 0; stdout = b""; stderr = b""
-            return P()
-        monkeypatch.setattr(ct.subprocess, "run", fake_run)
+        def fake_run(cmd, cwd, env, timeout_s):
+            return 0, b"", b"", False
+        monkeypatch.setattr(ct, "_run_bounded", fake_run)
         monkeypatch.setattr(ct.shutil, "which", lambda n: f"/usr/bin/{n}")
         tools = CodeTools(tmp_path)
         result = tools.run_command(["xcrun", "swift", "build"], cwd=".")

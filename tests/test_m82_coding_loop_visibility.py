@@ -513,11 +513,11 @@ def fake_runner(monkeypatch, tmp_path, backend="sandbox-exec"):
     monkeypatch.setattr(CodeTools, "_sandbox_exec_profile", lambda self, tmp: "(version 1)\n(allow default)\n")
     seen = {}
 
-    def run(cmd, **kwargs):
-        seen["cmd"], seen["timeout"] = cmd, kwargs.get("timeout")
-        return subprocess.CompletedProcess(cmd, 0, stdout=b"** BUILD SUCCEEDED **", stderr=b"")
+    def bounded(cmd, cwd, env, timeout_s):
+        seen["cmd"], seen["timeout"] = cmd, timeout_s
+        return 0, b"** BUILD SUCCEEDED **", b"", False
 
-    monkeypatch.setattr("proto.tools.codetools.subprocess.run", run)
+    monkeypatch.setattr("proto.tools.codetools._run_bounded", bounded)
     return tools, seen
 
 
