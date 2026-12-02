@@ -4,7 +4,10 @@
 > 哪里可靠、哪里有坑、当前进行到哪。设计细节看 [DESIGN.md](DESIGN.md)，进度看
 > [PROGRESS.md](PROGRESS.md)，风险账本看 [DEBT.md](DEBT.md)；本文只讲「接手需要的操作事实」。
 >
-> 更新：2026-12-01。本轮包含 Windows 平台适配（M90，见 PROGRESS）与自主性监督实验。
+> 更新：2026-12-02（M91：Windows 测试清零 + 四个跨平台真缺陷修复）。
+>
+> **维护约定**：改了行为就同步改本文——修复清单补一行、边界变化改说法、完成的事项从
+> 「下一步」划掉；与 PROGRESS/DEBT 同一提交内更新，不留「下一轮再补文档」的欠账。
 
 ## 1. 这是什么（一段话）
 
@@ -48,8 +51,8 @@ Windows 关键差异：
 
 | 事项 | 状态 |
 |---|---|
-| 导入/运行/测试 | M90 修复后可用（见 §4 修复清单） |
-| 执行后端 | **无沙盒后端**（runsc=Linux、sandbox-exec=macOS）。默认 `auto`→`none`：`run_python`/`run_command` 一律失败关闭。要真实执行需显式 `PROTO_EXEC_BACKEND=subprocess`（未隔离，**每次调用都要主人批准**，owner_only） |
+| 导入/运行/测试 | M90 修复后可用（见 §4 修复清单）；M91 起测试全绿（见下） |
+| 执行后端 | **无沙盒后端**（runsc=Linux、sandbox-exec=macOS）。默认 `auto`→`none`：`run_python`/`run_command` **不进审批队列，直接可观察拒绝**（D30/M91——批准救不了没有后端的机器，提示模型转文件产出或请主人开后端）。要真实执行需显式 `PROTO_EXEC_BACKEND=subprocess`（未隔离，**每次调用都要主人批准**，owner_only） |
 | 行尾 | 仓库钉死 LF（.gitattributes）；技能 frontmatter 解析已做 CRLF 容错。**别用 `core.autocrlf` 覆盖 eol=lf 属性** |
 | 单实例锁 | 走无 fcntl 的 fallback 路径；M90 修复了「陈旧锁不回收」和「os.kill(pid,0) 在 Windows 会真杀进程」两个 bug |
 | 测试 | **1409 passed / 79 skipped / 0 failed**（M91，Python 3.14.10）。跳过项全部带理由：符号链接需开发者模式、POSIX 权限位断言、run_* 自动放行需隔离后端；失败只留给真回归 |
@@ -97,8 +100,9 @@ proto/
   工位有 .swift 也强制编译回执）→ LLM 语义门（独立上下文）。
 - **模型故障**：`model_invalid_response`/限流→熔断→M81 自动续航（冷却 10 分钟、每 run 24 次）；
   供应方额度用尽只隔离该接入并一次性告知主人（M83）。
-- **自我事实**：`self_fact_prompt` 只注入 id/名称/生命周期/自治状态——**没有平台/OS 信息**，
-  Agent 只能靠执行工具实证自己的运行环境（本轮实验证实了这条路径，也证实了聊天态确实不知道）。
+- **自我事实**：`self_fact_prompt` 注入 id/名称/生命周期/自治状态/**运行环境**（M91 起：
+  OS/机器/Python/执行后端/是否沙盒，运行时权威提供不靠模型推断）。问「你运行在什么操作系统上」
+  走零模型快通道；执行循环实证的环境信息以文件/轨迹为准，两侧共享同一后端真值。
 
 ## 4. M90 Windows 适配修复清单（2026-12-01）
 
@@ -134,8 +138,8 @@ proto/
    （Job Object + 受限令牌，或 WSL2 里跑 runsc——后者改动更小）。
 2. **工具白名单没有 Windows 原生工具**（`cmd`/`pwsh`/`msbuild`/`dotnet` 不在表里），
    Agent 不能装依赖（pip 也不在表里）。当前实际可用：python 系（本机装了的）。
-3. **符号链接测试**需要开发者模式；不开启就跳过不了（会失败而不是 skip）——测试代码
-   未做平台标记，接手后可加 `pytest.mark.skipif(sys.platform=="win32")`。
+3. **符号链接测试**需要开发者模式；M91 起 conftest 运行时探测链接能力，不可达的用例
+   **带理由跳过**而不是失败（见 §9 测试编写约定）。
 4. **授权不一致（D10）**：pyproject 写 MIT、LICENSE 是 AGPL-3.0，发布前必须由权利人定夺。
 
 ## 6. 自主性监督实验（2026-12-01，Windows 实测）
@@ -148,6 +152,8 @@ proto/
 
 1. **聊天态不知道自己在哪**：问「你运行在什么操作系统上」→ 诚实答「不知道」，只能确认
    时区 +08:00，拒绝用时区推断 OS，主动请求执行探针。与代码审计一致：自我事实不含平台。
+   **（M91 已修复该割裂：environment 事实进自我认知与快通道，同样的问题现在会直接答
+   Windows-11/AMD64 并注明是运行时注入的权威事实。）**
 2. **执行态第一件事就是探环境**：分解出的第一阶段目标自带「探测本机环境（OS/工具链）」，
    第 0 步即提交 `run_python platform.platform()+shutil.which(26个工具)`。
 3. **每个执行都被权限闸拦**（默认后端下批准后仍 execution_disabled——approve-then-refuse
@@ -161,21 +167,43 @@ proto/
 6. **模型侧不稳**：glm-5.3 决策流多次 `model_invalid_response` → 熔断 → M81 自动续航
    按设计接手（D27 在 Windows 复现，detail 仍不足以定位根因）。
 
-## 7. 下一步（按优先级）
+## 7. 下一步（按优先级，2026-12-02 刷新）
 
-1. Windows 隔离执行方案决策：WSL2+runsc（推荐，复用现有后端）或 Job Object 原生后端。
-2. approve-then-refuse 修平：后端 `none` 时 `run_python/run_command` 应在提案阶段就说明
-   不可执行（或该类工具不进审批队列直接给出可观察错误），不该让主人批准一个必败动作。
-3. `self_fact_prompt` 增加「运行环境」事实块（platform.platform()/后端/白名单），
-   让聊天态也能诚实回答「我在哪运行」——与 ADR 0017「认识真实的自己」一致。
-4. 测试平台标记（symlink/沙盒类用例 skipif），让 Windows CI 信号干净。
-5. D27 `model_invalid_response`：按 detail 分类积累样本（本轮新增 Windows 样本）。
+1. **macOS 复跑全量**：M90/M91 生产改动全部平台分支或契约修复（POSIX 路径为恒等变换），
+   但按仓库纪律应在 macOS 实测 1475 基线未回归后才算真正关闭。
+2. **D32 Windows 隔离执行方案决策**：WSL2+runsc（推荐，复用现有后端）或 Job Object
+   原生后端——无人值守交付（G1/G4）在 Windows 上的结构性前提。
+3. D27 `model_invalid_response`：按 detail 分类积累样本（M90 实验新增 Windows 样本：
+   glm-5.3 Anthropic 端点决策流多次触发熔断）。
+4. D11/D22 通用确定性验收推广到 Python/JS 工具链（当前强制编译回执只覆盖 Swift；
+   M90 实验里 Agent 自写 verify.py 自证的口子仍在）。
+5. D10 授权不一致：pyproject(MIT) vs LICENSE(AGPL-3.0)，权利人定夺后统一。
 
-## 8. 实验环境速查（本轮遗留的可复查现场）
+~~已完成~~：approve-then-refuse（D30，M91）、自我事实环境块（M91）、测试平台标记（D31，M91）。
 
-- 仓库：`D:\Users\rhyth\GithubProjects\proto-agent`（main，本轮提交见 git log M90）
+## 8. 测试编写约定（M91 起，跨平台信号干净的前提）
+
+新用例按能力需求选工具，**环境不可达用带理由的 skip 表达，失败只留给真回归**：
+
+| 场景 | 用法 |
+|---|---|
+| 用例要创建符号链接 | `@requires_symlink`（conftest 启动时探测；Windows 无开发者模式时跳过并注明 WinError 1314） |
+| 断言 0600 等 POSIX 权限位 | `@requires_posix_mode_bits`（Windows chmod 只映射只读标志，断言必假） |
+| 循环里 run_* 需按 WORKSPACE_WRITE 自动放行 | `@requires_auto_execution_backend`（需要 sandbox-exec/runsc；Windows 无隔离后端按设计失败关闭） |
+| 直调 `run_python`/`run_command` 的机制用例 | 测试参数加 `subprocess_execution` fixture（Windows 显式未隔离后端；POSIX 恒等） |
+| 进化沙盒机制（评分/归档/超时） | `Sandbox(timeout_s=…, backend=sandbox_test_backend())`（机制不需要真隔离） |
+| Windows 上的 CLI 桩 | 写 `.cmd`（`@echo` 出标记串；Popen 可执行），POSIX 分支保留 sh 桩 |
+| 回环 HTTP 测试的请求助手 | 头里带 `Connection: close`——Windows keep-alive 拆除会丢响应，且**非幂等 POST 不可重试** |
+
+踩过的坑（别再踩）：反斜杠别进锚点字符串（工具链传输会吃掉一层）；装饰类方法时锚点要带
+缩进；`str(relative_to(...))` 在 Windows 出反斜杠——契约路径一律 `as_posix()`。
+
+## 9. 实验环境速查（本轮遗留的可复查现场）
+
+- 仓库：`D:\Users\rhyth\GithubProjects\proto-agent`（main，提交见 git log M90/M91）
 - 实验数据：`D:\Users\rhyth\GithubProjects\proto-win-lab\proto_data`（舰队/审计/工作区全在）
-- 控制台：`http://127.0.0.1:8499`（token 在该目录 proto.env；实验后停服）
+- 控制台：`http://127.0.0.1:8499`（token 在该目录 proto.env；实验后停服，重启命令见 §2.2）
 - 操作脚本：`proto-win-lab\lab.py`（proposals/approve/goals/runs/live/chat/timeline）
 - Agent：id `proto_data`，名「默认」，人设=全栈软件开发专家，autonomy=auto
 - 工位：`proto_data\workspace\projects\goal-8390bb6b\`
+- 提醒：proto.env 里仍有实验用的智谱 key（0600），不用时删除该文件
