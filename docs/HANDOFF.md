@@ -192,6 +192,7 @@ proto/
 4. D11/D22 通用确定性验收推广到 Python/JS 工具链（当前强制编译回执只覆盖 Swift；
    M90 实验里 Agent 自写 verify.py 自证的口子仍在）。
 5. D10 授权不一致：pyproject(MIT) vs LICENSE(AGPL-3.0)，权利人定夺后统一。
+6. D33 per-agent 模型覆盖：选择当前是舰队级（面板语境易误解）；舰队分工明确后按「舰队默认+成员覆盖」模式实施。
 
 ~~已完成~~：approve-then-refuse（D30，M91）、自我事实环境块（M91）、测试平台标记（D31，M91）。
 

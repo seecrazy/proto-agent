@@ -201,6 +201,20 @@
 
 - ~~**2026-12-02 M91 偿还**~~：`tests/conftest.py` 提供能力探测与 `requires_symlink`/`requires_posix_mode_bits`/`requires_auto_execution_backend` 三个显式标记，进化沙盒机制用例用 `sandbox_test_backend()`，直调用例用 `subprocess_execution`。Windows 全量 1409 passed / 79 skipped / 0 failed。
 
+## D33 · 模型选择是舰队级：无 per-agent 覆盖，面板语境易误解（2026-12-02 主人拍板：维持现状）
+
+- **现状**：`/api/models/select` 忽略 `X-Proto-Agent`，`catalog.client(role)` 返回舰队统一选择；
+  每个 Agent 的 `llm`/`llm_fast` 都解析到同一主/快模型（M64 设计决策：配置舰队共享）。
+  目录（接入/组）与绑定选择均为全局，改一次全舰队下次调用生效。
+- **触发条件**：舰队成员人设分工明确后需要差异化模型——如专家用 glm-5.3、评审员用 flash 省额度；
+  或主人以为面板顶栏的「当前 Agent」上下文意味着在选择该 Agent 的模型（实际作用于全体）。
+- **风险**：中。产品叙事「每 Agent 独立人设/记忆/目标/预算」与模型一刀切存在张力；
+  面板从顶栏（带 Agent 上下文）打开但选择是舰队级，语境与作用域不符。
+- **方案**（拍板时倾向的方向，供实施时参考）：舰队默认 + 成员覆盖——目录/组仍共享（key 不重复配），
+  选择面板加「成员覆盖」小节（选 Agent → 主/快，留空=跟随舰队默认）；`agent.llm` 解析顺序
+  覆盖 → 舰队默认；catalog 增 per-agent override 存储 + server 增带 Agent 作用域的路由 + 回归。
+- **建议时机**：舰队常驻 ≥3 个分工成员或主人第一次提出差异化配模型时。
+
 ## D32 · Windows 无隔离执行后端：无人值守交付的结构性前提
 
 - **触发条件**：在 Windows 上追求「24h 零介入黄金场景」（G1/G4）或任何需要 run_* 自动放行的工作形态。
