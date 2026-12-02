@@ -112,7 +112,7 @@ def _dispatch(args, root, mgr) -> int:
     if args.cmd == "create":
         info = mgr.create(name=args.name, persona=args.persona,
                           priority=args.priority, mode=args.mode)
-        print(ui.ok(f"已保存草稿 {info['name']}（{info['id']}）；用 autonomy {info['id']} --enable 启用。"))
+        print(ui.ok(f"已创建 Agent {info['name']}（{info['id']}，后台自主工作待启用）；用 autonomy {info['id']} --enable 启用。"))
         return 0
     if args.cmd == "autonomy":
         agent = mgr.get(args.id)

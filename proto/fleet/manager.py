@@ -372,8 +372,18 @@ class AgentManager:
         ("web_fetch", "学习中"), ("prediction_error", "调查预测落空"),
         ("goal_pushed", "生成目标"), ("reflection_write", "反思中"),
         ("evolution_merge", "自我进化"), ("verification_failed", "补证据"),
-        ("task", "做事中"), ("modulation", "被反馈塑造"),
-        ("memory_forget", "遗忘指令"), ("approval", "获批准"), ("denial", "被拒绝"),
+        ("task", "做事中"), ("tool_exec", "做事中"), ("method_used", "做事中"),
+        ("modulation", "被反馈塑造"), ("memory_forget", "遗忘指令"),
+        ("approval", "获批准"), ("denial", "被拒绝"),
+        ("proposal", "等待审批"), ("owner_timeout_keep", "等待审批"),
+        ("owner_timeout_auto", "超时自决"), ("veto", "已被拦停"),
+        ("blackboard", "舰队协作"), ("deep_review", "深度回顾"),
+        ("morning_brief", "晨间简报"), ("method_invent", "方法演进"),
+        ("force_act", "主动行动"), ("internal_urge", "张力触发"),
+        ("llm_breaker_trip", "模型受阻"), ("model_rate_limited", "模型受阻"),
+        ("model_quota_exhausted", "模型受阻"),
+        ("budget_trip", "额度受限"), ("budget_floor_wait", "额度受限"),
+        ("goal_delivery_hold", "交付受阻"), ("mute_on", "已暂停"),
     ]
 
     @classmethod
@@ -382,7 +392,7 @@ class AgentManager:
         if not events:
             return {"status": "待命", "detail": "尚无活动记录"}
         latest = events[-1]
-        status = "交互中"
+        status = "待命"
         for event_type, label in cls.ACTIVITY_LABELS:
             if event_type in latest["event_type"]:
                 status = label
@@ -462,6 +472,8 @@ class AgentManager:
                   "persona": profile.get("text", "") if isinstance(profile, dict) else ""}
         if info.get("paused"):
             result["activity"] = {"status": "已暂停", "detail": "暂停中（心跳停止，记忆/目标保留）"}
+        else:
+            result["activity"] = {"status": "待命", "detail": "待命（尚未加载到运行态）"}
         return result
 
     @staticmethod

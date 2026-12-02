@@ -607,3 +607,15 @@ async function refreshFleet() { refreshed++; }
 '''
     result = subprocess.run([node, "-e", harness + script + checks], capture_output=True, text=True, timeout=5)
     assert result.returncode == 0, result.stderr
+
+
+def test_console_agent_create_and_card_status_copy():
+    """新建面板不误用“保存草稿”，舰队卡片明确区分自治/动态并给待启用成员直达启用入口。"""
+    html = (Path(__file__).resolve().parents[1] / "proto/web/index.html").read_text(encoding="utf-8")
+    assert "保存草稿" not in html
+    assert ">创建 Agent<" in html
+    assert '"创建并任命"' in html
+    assert "自治：${esc(autoText)}" in html
+    assert "动态：${esc(actStatus)}" in html
+    assert 'needsEnable ? "启用自治" : "自治设置"' in html
+

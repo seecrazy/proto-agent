@@ -2,6 +2,15 @@
 
 > 当前完整方案统一阅读 [DESIGN.md](DESIGN.md)。本文件只记录里程碑、实现状态与验证证据，不作为第二份设计。
 
+## M94 — Agent 创建文案、活动状态误标与舰队卡片清晰化（2026-12-02，主人实测指出即改）
+
+- **问题来源**：主人实测点「＋Agent」立刻发现两处体验/逻辑缺陷——① 创建按钮叫「保存草稿」、没有「保存/创建」按钮，让人误以为没建好、还要找发布入口；② 刚创建未聊过一句的新 Agent 卡片上同时出现「待启用」和红色高亮「交互中」，正面打架。
+- **修复内容**：
+  1. **创建面板与启用入口**（`proto/web/index.html`、`proto/agents/__main__.py`）：「保存草稿」→「创建 Agent」（公司任命态→「创建并任命」），顶部说明写清「新建后即可对话和指派任务，后台自主工作默认关闭（需另行启用）」，禁用态悬浮提示解释需先点「预览」解锁；舰队卡片上对未启用自治的成员直接显示高亮蓝色「启用自治」按钮（且全按钮行字号统一 11px）。保留 `saveAgentDraft()` / `agent-create-save` 标识兼容 m65 测试。
+  2. **`activity_of` 与 `_stored_view` 活动状态**（`proto/fleet/manager.py`）：取消“未命中审计事件就兜底标「交互中」”的懒逻辑——默认兜底改为「待命」，`anchor_init` / `persona_defaults` / `owner_override` / `idle_wait` / `mute_off` 等初始化、配置、等待事件归「待命」；补齐 `tool_exec` / `method_used` / `proposal` / `blackboard` / `deep_review` / `morning_brief` / `llm_breaker_trip` / `model_rate_limited` / `model_quota_exhausted` / `budget_trip` / `goal_delivery_hold` / `veto` 等真实状态标签；`_stored_view` 未加载进内存缓存的未暂停成员默认返回 `status="待命"`（不再缺失导致前端渲染 `?`）。
+  3. **舰队卡片双徽章语义与视觉区分**（`proto/web/index.html`）：徽章明确加前缀 `自治：…`（自动执行绿/待启用或暂停琥珀/仅指派灰）与 `动态：…`（待命冷静灰 `.zzz`、仅真正受阻/告警事件才用红 `.hot`、等待审批琥珀、工作态绿 `.ok`）；暂停态不重复挂「动态：已暂停」；待命态隐藏无意义时间戳且悬浮提示改为人可读文案（浏览器实测顺手抓到 `anchor_init` 的 sha256 与 `persona_defaults` 的 Python dict 原文漏进 tooltip）；人设摘要移到 ID 副行不再夹在两枚状态徽章之间；当前选中 Agent 卡片加蓝框与「当前」标记、禁点无效「切换」。
+- **验证**：`tests/test_m25_fleet.py` 新增新建 Agent 缓存态与重启后 `_stored_view` 均为「待命」+ 各类事件标签回归；`tests/test_m65_agent_lifecycle.py` 新增前端创建文案与双徽章断言；拉起全新空库控制台在浏览器中完整走查「新建→预览→创建→重启验证 `_stored_view`→启用自动执行→暂停对比」并截图核对视觉；全量回归 **1412 passed / 79 skipped / 0 failed**。
+
 ## M93 — 模型与模型组面板重设计（2026-12-02，服务 G5：常用操作一眼看懂）
 
 - **模型组编辑器**：成员从纯文本列表改为卡片行——拖动手柄（HTML5 拖拽重排，按钮 ↑↓ 为键盘/无拖拽后备）、

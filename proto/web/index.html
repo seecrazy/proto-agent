@@ -143,7 +143,7 @@
   .bar .setpoint { position: absolute; top: -2px; width: 2px; height: 10px; background: var(--dim); }
   .bar .threshold { position: absolute; top: -2px; width: 2px; height: 10px; background: var(--warn); }
   .badge { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: var(--chip); color: var(--dim); margin-left: 5px; }
-  .badge.lock { color: var(--warn); } .badge.hot { color: var(--bad); } .badge.zzz { color: #7f8ea3; }
+  .badge.ok { color: var(--good); } .badge.lock { color: var(--warn); } .badge.hot { color: var(--bad); } .badge.zzz { color: #7f8ea3; }
   .param.clickable { cursor: pointer; }
   .param .actions { visibility: hidden; }
   .param:hover .actions { visibility: visible; }
@@ -457,14 +457,14 @@
 
 <dialog id="agent-create-panel" class="agent-panel" aria-labelledby="agent-create-heading">
   <h2 id="agent-create-heading">新增 Agent</h2>
-  <p class="empty">先预览，再保存草稿。保存不会启用自主工作。</p>
+  <p class="empty">先点「预览」核对工作区、工具与额度边界，再创建。新建后即可对话和指派任务，后台自主工作默认关闭（需另行启用）。</p>
   <label><span>名称</span><input id="agent-create-name" maxlength="40" oninput="invalidateAgentPreview()"></label>
   <label><span>人设预设（可选）</span><select id="agent-create-template" onchange="setDraftTemplate()"></select></label>
   <label><span>人设</span><input id="agent-create-persona" maxlength="2000" oninput="invalidateAgentPreview()"></label>
   <label><span>主人优先级</span><input id="agent-create-priority" maxlength="2000" oninput="invalidateAgentPreview()"></label>
-  <pre id="agent-create-preview" aria-live="polite">填写后可预览。</pre>
+  <pre id="agent-create-preview" aria-live="polite">填写名称后，点击下方「预览」解锁创建按钮。</pre>
   <div class="btns"><button id="agent-preview-btn" onclick="previewAgent()">预览</button>
-    <button id="agent-create-save" class="primary" onclick="saveAgentDraft()" disabled>保存草稿</button>
+    <button id="agent-create-save" class="primary" onclick="saveAgentDraft()" disabled title="请先点击「预览」核对边界后再创建">创建 Agent</button>
     <button id="agent-create-cancel" onclick="document.getElementById('agent-create-panel').close()">关闭</button></div>
   <output id="agent-create-message" class="empty" aria-live="polite"></output>
 </dialog>
@@ -1977,35 +1977,59 @@ async function refreshFleet() {
   syncFleetBulk();
   const box = document.getElementById("fleet");
   box.textContent = r.agents.length ? "" : "舰队暂无 Agent。可从顶栏点「＋Agent」创建。";
+  const actAlert = new Set(["模型受阻", "额度受限", "交付受阻", "被拒绝", "已被拦停", "调查预测落空", "补证据"]);
   for (const a of r.agents) {
+    const isCurrent = a.id === r.current;
     const d = document.createElement("div");
-    d.style.cssText = "border:1px solid var(--border);border-radius:8px;padding:8px;margin-bottom:8px;background:var(--panel2)";
+    d.style.cssText = `border:1px solid ${isCurrent ? "var(--accent)" : "var(--border)"};border-radius:8px;padding:8px;margin-bottom:8px;background:var(--panel2)`;
     const des = a.desires ? `好奇${(a.desires.curiosity_gap ?? 0).toFixed(2)} 社交${(a.desires.social_connection_gap ?? 0).toFixed(2)}` : "（未激活）";
     const e = a.emotion || {};
     const act = a.activity || {};
+    const autoText = a.paused ? "已暂停" : autonomyLabel(a.autonomy);
+    const autoReason = a.autonomy?.blocked_reason;
+    const autoCls = a.paused || autoReason === "fleet_paused" || autoReason === "muted" || autoReason === "not_enabled"
+      ? "lock" : autoReason === "" ? "ok" : "";
+    const autoTitle = a.paused
+      ? "舰队已暂停：停止后台自主工作，仍可对话和明确指派"
+      : autoReason === "not_enabled"
+        ? "后台自主工作尚未启用（仍可对话和明确指派）；点下方「启用自治」开启"
+        : `自治策略：${autoText}`;
+    const actStatus = act.status || "待命";
+    const actCls = actStatus === "待命" || actStatus === "已暂停" ? "zzz"
+      : actAlert.has(actStatus) ? "hot"
+      : actStatus === "等待审批" ? "lock" : "ok";
+    const actTitle = actStatus === "待命"
+      ? "当前待命，暂无进行中的后台活动"
+      : `最近动态：${act.detail || actStatus}`;
+    const personaFull = a.persona || "";
+    const personaShort = personaFull.length > 22 ? personaFull.slice(0, 22) + "…" : personaFull;
     d.innerHTML =
       (a.paused ? `<div style="font-size:11px;color:var(--warn);margin-bottom:4px;border-bottom:1px dashed var(--border);padding-bottom:3px">⏸ 已暂停 —— 心跳停止，记忆/目标保留</div>` : "") +
-      `<div style="margin-bottom:4px"><b>${esc(a.name)}</b>` +
-      ` <span class="badge lock">${esc(a.paused ? "已暂停" : autonomyLabel(a.autonomy))}</span>` +
-      ` <span class="badge">${esc((a.persona || "").slice(0, 12))}</span>` +
-      ` <span class="badge hot">${esc(act.status || "?")}</span>` +
-      (act.at ? ` <span style="color:var(--dim);font-size:10px">@${esc(fmtTime(act.at))}</span>` : "") + `</div>` +
-      `<div class="fleet-agent-id">ID: <code>${esc(a.id)}</code></div>` +
+      `<div style="margin-bottom:4px;display:flex;flex-wrap:wrap;align-items:center;gap:4px"><b>${esc(a.name)}</b>` +
+      (isCurrent ? `<span class="badge" style="margin-left:0;color:var(--accent)">当前</span>` : "") +
+      `<span class="badge ${autoCls}" style="margin-left:0" title="${esc(autoTitle)}">自治：${esc(autoText)}</span>` +
+      (a.paused ? "" : `<span class="badge ${actCls}" style="margin-left:0" title="${esc(actTitle)}">动态：${esc(actStatus)}</span>`) +
+      (!a.paused && act.at && actStatus !== "待命" ? `<span style="color:var(--dim);font-size:10px">@${esc(fmtTime(act.at))}</span>` : "") + `</div>` +
+      `<div class="fleet-agent-id" title="${esc(personaFull)}">ID: <code>${esc(a.id)}</code>${personaShort ? ` · ${esc(personaShort)}` : ""}</div>` +
       `<div id="act-${a.id}" style="font-size:11px;color:var(--dim);margin:4px 0"></div>` +
       `<div style="font-size:11px;color:var(--dim)">${des} · P${(e.pleasure ?? 0).toFixed(1)} A${(e.arousal ?? 0).toFixed(1)} · 记忆${a.memory_total ?? 0} · 待批${a.pending_proposals ?? 0} · 目标${a.goals_active ?? 0}(${Math.round((a.goals_progress ?? 0) * 100)}%)</div>` +
       `<div class="btns" style="margin-top:6px">` +
-      `<button style="font-size:11px" onclick="switchAgent('${a.id}')">切换</button>` +
+      `<button style="font-size:11px" onclick="switchAgent('${a.id}')"${isCurrent ? " disabled" : ""}>${isCurrent ? "当前" : "切换"}</button>` +
       `<button style="font-size:11px" onclick="pauseAgent('${a.id}', ${!a.paused}, this)">${a.paused ? "▶ 恢复" : "⏸ 暂停"}</button>` +
       `<button style="font-size:11px" onclick="forceAct('${a.id}', this)">立即行动</button>` +
       `<button style="font-size:11px" onclick="toggleActivity('${a.id}')">活动</button>` +
       `<button class="danger" style="font-size:11px" onclick="archiveAgent('${a.id}')">归档</button></div>`;
     const actions = d.querySelector(".btns");
     const identity = document.createElement("button");
+    identity.style.fontSize = "11px";
     identity.textContent = "名称 / ID";
     identity.onclick = () => openAgentIdentity(a.id);
     actions.appendChild(identity);
+    const needsEnable = !a.paused && a.autonomy && a.autonomy.enabled === false;
     const settings = document.createElement("button");
-    settings.textContent = "自治设置";
+    settings.style.fontSize = "11px";
+    settings.textContent = needsEnable ? "启用自治" : "自治设置";
+    if (needsEnable) settings.className = "primary";
     settings.onclick = () => openAutonomy(a.id);
     actions.appendChild(settings);
     d.dataset.events = JSON.stringify(a.last_events || []);
@@ -2154,7 +2178,7 @@ function showCreateAgent(appointment = null) {
   for (const field of ["name", "persona", "priority"]) document.getElementById(`agent-create-${field}`).value = "";
   document.getElementById("agent-create-heading").textContent = appointment
     ? `为「${appointment.position.title}」新建 Agent` : "新增 Agent";
-  document.getElementById("agent-create-save").textContent = appointment ? "保存草稿并任命" : "保存草稿";
+  document.getElementById("agent-create-save").textContent = appointment ? "创建并任命" : "创建 Agent";
   if (appointment) document.getElementById("agent-create-name").value = [...appointment.position.title].slice(0, 40).join("");
   invalidateAgentPreview();
   document.getElementById("agent-create-panel").showModal();
@@ -2169,8 +2193,10 @@ function readDraftAgent() {
 }
 function invalidateAgentPreview() {
   draftAgent = null;
-  document.getElementById("agent-create-save").disabled = true;
-  document.getElementById("agent-create-preview").textContent = "填写后可预览。";
+  const save = document.getElementById("agent-create-save");
+  save.disabled = true;
+  save.title = "请先点击「预览」核对边界后再创建";
+  document.getElementById("agent-create-preview").textContent = "填写名称后，点击下方「预览」解锁创建按钮。";
   document.getElementById("agent-create-message").textContent = "";
 }
 async function previewAgent() {
@@ -2191,10 +2217,12 @@ async function previewAgent() {
     const defaults = profile.defaults_status === "applied" ? `将应用预设 · 目标：${profile.seed_goal}`
       : profile.defaults_status === "pending" ? "自由文本将保存；参数推荐待应用。" : "使用通用人设。";
     document.getElementById("agent-create-preview").textContent =
-      `${preview.name} · 待启用（默认仅指派）\n${preview.persona}\n优先级：${preview.priority || "未设置"}` +
+      `${preview.name} · 自治：待启用（默认仅指派，可对话）\n${preview.persona}\n优先级：${preview.priority || "未设置"}` +
       `\n${defaults}${values ? "\n" + values : ""}\n工作区：${scope.projects_root}` +
       `\n工具：${scope.tools.join(" / ")}\n${scope.approval}\n额度：\n${limits}`;
-    document.getElementById("agent-create-save").disabled = false;
+    const save = document.getElementById("agent-create-save");
+    save.disabled = false;
+    save.title = "创建该 Agent（后台自主工作默认未启用）";
   } catch (e) { message.textContent = "预览失败：" + e.message; }
   finally { button.disabled = false; }
 }
@@ -3219,9 +3247,9 @@ async function appointCreatedDraft(appointment, created) {
   let message;
   try {
     await api("POST", `/api/companies/${id}/positions/${position.id}`, {title, manager_id, responsibility, revision, agent_id: created.id});
-    message = `已任命「${created.name}」为「${title}」；Agent 仍是未启用自治的草稿。`;
+    message = `已创建并任命「${created.name}」为「${title}」；后台自主工作默认未启用，可在自治设置中开启。`;
   } catch (error) {
-    message = `草稿「${created.name}」(${created.id}) 已创建，任命未确认：${companyError(error)} 可将该草稿作为现有 Agent 关联。`;
+    message = `Agent「${created.name}」(${created.id}) 已创建，任命未确认：${companyError(error)} 可将其作为现有 Agent 关联。`;
   }
   try {
     await loadCompany(id, position.id);

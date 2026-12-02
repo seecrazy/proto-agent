@@ -61,7 +61,30 @@ def test_activity_status_labels(mgr):
     assert activity_of([{"event_type": "prediction_error"}])["status"] == "调查预测落空"
     assert activity_of([{"event_type": "goal_pushed"}])["status"] == "生成目标"
     assert activity_of([{"event_type": "modulation"}])["status"] == "被反馈塑造"
+    assert activity_of([{"event_type": "llm_breaker_trip"}])["status"] == "模型受阻"
+    assert activity_of([{"event_type": "goal_delivery_hold"}])["status"] == "交付受阻"
+    assert activity_of([{"event_type": "proposal"}])["status"] == "等待审批"
     assert activity_of([])["status"] == "待命"
+    # 初始化/配置/等待/未知事件不应误标为“交互中”
+    for ev in ("anchor_init", "persona_defaults", "owner_override", "idle_wait", "mute_off", "unknown_ev"):
+        assert activity_of([{"event_type": ev}])["status"] == "待命"
+
+
+def test_freshly_created_agent_is_standby_cached_and_stored(tmp_path):
+    from proto.fleet.manager import AgentManager
+    root = tmp_path / "fleet"
+    mgr = AgentManager(root, llm=None, webtools=dead_web())
+    info = mgr.create(name="新手", persona="资深软件专家，重视工程质量与可验证性，喜欢把复杂问题拆解清楚",
+                      priority="做验证")
+    # 创建后立刻在缓存态查询：自治待启用，动态必须是“待命”（不能因 anchor_init/owner_override 变“交互中”）
+    row = next(r for r in mgr.list() if r["id"] == info["id"])
+    assert row["autonomy"]["blocked_reason"] == "not_enabled"
+    assert row["activity"]["status"] == "待命"
+    # 重建 Manager（模拟服务重启未加载到内存缓存）：_stored_view 也必须给“待命”而不是缺失变“?”
+    fresh = AgentManager(root, llm=None, webtools=dead_web())
+    stored_row = next(r for r in fresh.list() if r["id"] == info["id"])
+    assert stored_row["autonomy"]["blocked_reason"] == "not_enabled"
+    assert stored_row["activity"]["status"] == "待命"
 
 
 def test_default_persona_richer():

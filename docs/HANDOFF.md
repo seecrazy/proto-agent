@@ -4,7 +4,7 @@
 > 哪里可靠、哪里有坑、当前进行到哪。设计细节看 [DESIGN.md](DESIGN.md)，进度看
 > [PROGRESS.md](PROGRESS.md)，风险账本看 [DEBT.md](DEBT.md)；本文只讲「接手需要的操作事实」。
 >
-> 更新：2026-12-02（M91：Windows 测试清零 + 四个跨平台真缺陷修复）。
+> 更新：2026-12-02（M94：Agent 创建文案/启用入口、`activity_of` 误标「交互中」修复、舰队卡片自治/动态双徽章区分）。
 >
 > **维护约定**：改了行为就同步改本文——修复清单补一行、边界变化改说法、完成的事项从
 > 「下一步」划掉；与 PROGRESS/DEBT 同一提交内更新，不留「下一轮再补文档」的欠账。
@@ -140,6 +140,7 @@ proto/
  保存后自动回新增态防静默覆盖（含常驻编辑/新增提示）、接入区与组区同构折叠（.model-fold，术语统一「模型接入」）、当前选择摘要行、
  全部下拉自绘箭头/分组/徽章。CSS 层级注意：`background` 简写会清 background-image，
  箭头由「同特异性更靠后」的带图简写提供 |
+| M94（2026-12-02） | Agent 创建与舰队卡片：`proto/web/index.html` 与 CLI 去掉误导性「保存草稿」改为「创建 Agent」（仍保留先预览边界与默认不启用后台自治）；`proto/fleet/manager.py` 的 `activity_of` 取消未知事件兜底「交互中」改「待命」并补齐熔断/受阻/协作等标签、`_stored_view` 给默认「待命」消除 `?`；卡片明确前缀「自治：…」「动态：…」按语义着色（待命灰、仅受阻红），待启用卡片直给高亮「启用自治」按钮、当前选中卡加蓝框标记 |
 
 测试侧：`tests/conftest.py` 的能力探测与三个显式标记（requires_symlink / requires_posix_mode_bits / requires_auto_execution_backend）；进化沙盒机制用例用 `sandbox_test_backend()`，直调用例用 `subprocess_execution`。
 
