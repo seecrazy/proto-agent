@@ -21,7 +21,7 @@ from typing import Dict, Iterable, List
 
 from proto.tools.code_index import CodeIndex
 from proto.tools.diagnostics import diagnostics
-from proto.exec.contracts import builtin_parameters
+from proto.exec.contracts import builtin_parameters, program_name
 from proto.exec.engineering import ISOLATED, inspect_build
 from proto.exec.exploration import explore_code
 from proto.skills import catalog as skill_catalog, read_skill
@@ -49,6 +49,7 @@ def _limit_resources():
         resource.setrlimit(resource.RLIMIT_CPU, (10, 10))
     except Exception:
         pass
+
 
 
 def _child_env(tmp: str) -> Dict:
@@ -148,7 +149,7 @@ def _run_bounded(cmd, cwd, env, timeout_s):
 #   unix socket 出站：xcodebuild 与 testmanagerd 通信；
 #   伪终端：启动测试宿主 App 时分配。
 LOCAL_IPC_RULES = (
-    '(allow file-write* (regex #"^/private/var/tmp/com\.apple\.launchd\.[^/]+/"))',
+    r'(allow file-write* (regex #"^/private/var/tmp/com\.apple\.launchd\.[^/]+/"))',
     "(allow network-outbound (remote unix-socket))",
     '(allow file-write* file-ioctl (literal "/dev/ptmx"))',
     '(allow file-read* file-write* file-ioctl (regex #"^/dev/ttys[0-9]+$"))',
@@ -383,11 +384,11 @@ class CodeTools:
                 dirs[:] = sorted(d for d in dirs if d not in skip_dirs
                                  and not d.startswith("."))
             for name in dirs:
-                entries.append(str(rel / name) + "/")
+                entries.append((rel / name).as_posix() + "/")
             for name in sorted(files):
                 if name.startswith("."):
                     continue
-                entries.append(str(rel / name))
+                entries.append((rel / name).as_posix())
             if len(entries) >= 40:
                 truncated = True
                 break
@@ -500,7 +501,7 @@ class CodeTools:
             return rejected("invalid_argv")
         if sum(len(a) for a in argv) > 8000:
             return rejected("argv_too_long")
-        name = Path(argv[0]).name
+        name = program_name(argv[0])
         if name not in self.COMMAND_ALLOWLIST:
             # 生产第一片：模型两次想用 run_command 跑 grep 搜代码，白撞两步
             return rejected("command_not_allowed", f"command_not_allowed:{name}",

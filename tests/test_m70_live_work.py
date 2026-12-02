@@ -5,6 +5,8 @@ from urllib.error import HTTPError
 
 import pytest
 
+from tests.conftest import requires_auto_execution_backend, requires_symlink
+
 from proto.llm.breaker import CircuitBreaker, model_failure
 from proto.llm.client import LLMClient, LLMError
 from proto.memory.extract import EXTRACT_PROMPT
@@ -101,6 +103,7 @@ def test_real_reply_and_status_during_stalled_background_model(live):
     assert runs.wait(run["id"], timeout=5)["status"] == "succeeded"
 
 
+@requires_auto_execution_backend
 def test_stalled_tool_does_not_block_chat_or_cancel(live, monkeypatch):
     server, agent, model = live
     model.decision = {"tool": "run_command", "args": {"argv": ["swift", "test"]}}
@@ -219,6 +222,7 @@ def test_http_failure_is_classified_without_exposing_provider_payload():
         assert model_failure(error) == "model_forbidden"
 
 
+@requires_symlink
 def test_handoff_uses_existing_sibling_outputs_not_other_projects(tmp_path):
     agent = ProtoAgent(tmp_path / "agent")
     parent = agent.goal_tree.add("iPhone 应用", "long")

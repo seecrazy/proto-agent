@@ -2,6 +2,8 @@
 """阶段 7：测试集治理（人类所有/只增不删）+ 沙盒隔离 + 私有评分 + 档案库 + 进化引擎（设计 §9）。"""
 import time
 
+from tests.conftest import sandbox_test_backend
+
 import pytest
 
 from proto.evolution.archive import VariantArchive
@@ -65,22 +67,22 @@ class TestTestSetGovernance:
 class TestSandbox:
     def test_correct_variant_passes(self, env):
         *_, testset = env
-        result = Sandbox(timeout_s=10).run_variant(IMPROVED, testset.cases())
+        result = Sandbox(timeout_s=10, backend=sandbox_test_backend()).run_variant(IMPROVED, testset.cases())
         assert result.passed == 4 and result.total == 4
 
     def test_baseline_fails_trim_cases(self, env):
         *_, testset = env
-        result = Sandbox(timeout_s=10).run_variant(BASELINE, testset.cases())
+        result = Sandbox(timeout_s=10, backend=sandbox_test_backend()).run_variant(BASELINE, testset.cases())
         assert result.passed == 2
 
     def test_broken_variant_reports_errors_not_crash(self, env):
         *_, testset = env
-        result = Sandbox(timeout_s=10).run_variant(BROKEN, testset.cases())
+        result = Sandbox(timeout_s=10, backend=sandbox_test_backend()).run_variant(BROKEN, testset.cases())
         assert result.passed == 0 and len(result.errors) == 4
 
     def test_slow_variant_times_out(self, env):
         *_, testset = env
-        result = Sandbox(timeout_s=2).run_variant(SLOW, testset.cases())
+        result = Sandbox(timeout_s=2, backend=sandbox_test_backend()).run_variant(SLOW, testset.cases())
         assert result.passed == 0 and result.timeout
 
     def test_sandbox_env_is_clean(self, env, monkeypatch):
@@ -88,14 +90,14 @@ class TestSandbox:
         monkeypatch.setenv("PROTO_SANDBOX_PROBE", "secret")
         probe = "import os\ndef solve(items):\n    return os.environ.get('PROTO_SANDBOX_PROBE', 'CLEAN')\n"
         *_, testset = env
-        result = Sandbox(timeout_s=10).run_variant(probe, [{"input": ["a"], "expected": "CLEAN"}])
+        result = Sandbox(timeout_s=10, backend=sandbox_test_backend()).run_variant(probe, [{"input": ["a"], "expected": "CLEAN"}])
         assert result.passed == 1, "沙盒内不应看到宿主环境变量"
 
 
 class TestScorerAndArchive:
     def test_score_is_pass_rate(self, env):
         *_, testset = env
-        result = Sandbox(timeout_s=10).run_variant(BASELINE, testset.cases())
+        result = Sandbox(timeout_s=10, backend=sandbox_test_backend()).run_variant(BASELINE, testset.cases())
         assert PrivateScorer().score(result) == pytest.approx(2 / 4, abs=1e-3)
 
     def test_archive_lineage_and_best(self, env):
@@ -114,7 +116,7 @@ class TestEvolutionEngine:
         store, spine, _, testset = env
         arch = VariantArchive(store)
         parent = arch.add(code=BASELINE, parent_id=None, score=0.5, status="default")
-        engine = EvolutionEngine(sandbox=Sandbox(timeout_s=10), scorer=PrivateScorer(),
+        engine = EvolutionEngine(sandbox=Sandbox(timeout_s=10, backend=sandbox_test_backend()), scorer=PrivateScorer(),
                                  testset=testset, archive=arch, audit=spine)
         decision = engine.evaluate(IMPROVED, parent_id=parent.id)
         assert decision.merged and decision.status == "canary"
@@ -125,7 +127,7 @@ class TestEvolutionEngine:
         store, spine, _, testset = env
         arch = VariantArchive(store)
         parent = arch.add(code=IMPROVED, parent_id=None, score=1.0, status="default")
-        engine = EvolutionEngine(sandbox=Sandbox(timeout_s=10), scorer=PrivateScorer(),
+        engine = EvolutionEngine(sandbox=Sandbox(timeout_s=10, backend=sandbox_test_backend()), scorer=PrivateScorer(),
                                  testset=testset, archive=arch, audit=spine)
         decision = engine.evaluate(BASELINE, parent_id=parent.id)
         assert not decision.merged and decision.status == "rejected"
@@ -135,7 +137,7 @@ class TestEvolutionEngine:
         store, spine, _, testset = env
         arch = VariantArchive(store)
         parent = arch.add(code=BASELINE, parent_id=None, score=0.5, status="default")
-        engine = EvolutionEngine(sandbox=Sandbox(timeout_s=10), scorer=PrivateScorer(),
+        engine = EvolutionEngine(sandbox=Sandbox(timeout_s=10, backend=sandbox_test_backend()), scorer=PrivateScorer(),
                                  testset=testset, archive=arch, audit=spine)
         partial = "def solve(items):\n    return '|'.join(str(x).strip() for x in items) if len(items)==2 else 'WRONG'\n"
         decision = engine.evaluate(partial, parent_id=parent.id)

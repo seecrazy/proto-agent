@@ -36,7 +36,9 @@ class TestRuleInternalization:
 
 
 class TestEvolutionRuntime:
-    def test_add_test_case_and_mutate(self, agent):
+    def test_add_test_case_and_mutate(self, agent, monkeypatch):
+        monkeypatch.setenv("PROTO_EVOLUTION_BACKEND",
+                           "subprocess" if __import__('os').name == 'nt' else "auto")
         agent.add_test_case([" a "], "a")
         decision = agent.evolve(
             "def solve(items):\n    return '|'.join(str(x).strip() for x in items)\n")
@@ -45,7 +47,9 @@ class TestEvolutionRuntime:
         assert snapshot["testset_count"] == 1
         assert snapshot["variants"]
 
-    def test_promote_low_risk_to_default(self, agent):
+    def test_promote_low_risk_to_default(self, agent, monkeypatch):
+        monkeypatch.setenv("PROTO_EVOLUTION_BACKEND",
+                           "subprocess" if __import__('os').name == 'nt' else "auto")
         agent.add_test_case([" a "], "a")
         decision = agent.evolve(
             "def solve(items):\n    return '|'.join(str(x).strip() for x in items)\n")

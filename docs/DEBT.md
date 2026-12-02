@@ -194,14 +194,15 @@
 
 ## D30 · 执行后端为 none 时先审批后拒绝（approve-then-refuse，Windows 实验发现）
 
-- **触发条件**：无隔离后端的平台（Windows 默认 auto→none）上模型调用 `run_python`/`run_command`。
-- **现状/风险**：pack 装配按「后端不在 (runsc, sandbox-exec)」把执行类工具定为 visible_write+owner_only，于是动作进审批队列；主人批准后恢复执行，工具内部 `execution_backend()=='none'` 再拒 `execution_disabled`。主人的批准被浪费在一个必然失败的动作上，界面叙事也不诚实（看起来"批准即可执行"）。2026-12-01 Windows 实验实证：第 0 步探针即走此路径。
-- **方案**：工具目录/装配阶段感知后端不可用——要么该类决策在提案里就带上「本机当前无执行后端，此批准不会真正执行」的显式说明，要么后端 none 时执行类工具不进审批队列、直接作为可观察错误回给模型让它换路径（撞墙条款本来就要求它转写就绪报告）。
-- **建议时机**：下一轮 Windows/无沙盒平台支持专项；与「self_fact_prompt 增加运行环境事实」（HANDOFF §7.3）一并处理。
+- ~~**2026-12-02 M91 偿还**~~：`proto/exec/agentic.py` 在派发前检查后端——`none` 时执行类工具不进审批队列，直接作为可观察拒绝回给模型（含出路提示），记入轨迹并保留无落盘/同失败换法计数语义。回归：`tests/test_m91_self_environment.py::TestBackendNoneRefusal`。
 
 ## D31 · 测试未做平台标记：Windows 上 72 项失败污染绿灯信号
 
-- **触发条件**：在 Windows（或任何无 POSIX 沙盒/无符号链接权限的平台）跑全量测试。
-- **现状/风险**：沙盒/执行类用例按设计失败关闭、符号链接用例因 WinError 1314 失败——都是环境不可达而非代码回归，但当前以 FAILED 呈现，无法与真回归区分（M90 清单：stage7/evolution、m16 执行族、symlink 安全族为主）。
-- **方案**：这族用例加 `pytest.mark.skipif`（`shutil.which("sandbox-exec")`/`os.name`/符号链接探测构造时抛权限即 skip，并注明跳过原因）；目标：任何平台上失败都等于真回归。
-- **建议时机**：Windows 支持专项；不改变用例语义。
+- ~~**2026-12-02 M91 偿还**~~：`tests/conftest.py` 提供能力探测与 `requires_symlink`/`requires_posix_mode_bits`/`requires_auto_execution_backend` 三个显式标记，进化沙盒机制用例用 `sandbox_test_backend()`，直调用例用 `subprocess_execution`。Windows 全量 1409 passed / 79 skipped / 0 failed。
+
+## D32 · Windows 无隔离执行后端：无人值守交付的结构性前提
+
+- **触发条件**：在 Windows 上追求「24h 零介入黄金场景」（G1/G4）或任何需要 run_* 自动放行的工作形态。
+- **现状/风险**：sandbox-exec 仅 macOS、runsc 仅 Linux；Windows 默认失败关闭（M91 起 UI 叙事诚实），显式 subprocess 后端下每次代码执行都是 owner_only 审批——M90 实验实证约 1/3 时间耗在等主人批准。这不是 bug 是能力缺位。
+- **方案**：两条路线二选一——① WSL2 内跑 Linux 栈 + runsc（改动最小：部署文档与 instance_lock/路径边界已在 M90 验证）；② 原生 Job Object + 受限令牌后端（工程量大，需专项设计隔离边界后再接 `ISOLATED` 集合）。
+- **建议时机**：决定把 Windows 作为一等生产平台时；在此之前以 macOS/WSL2 为自主交付环境。

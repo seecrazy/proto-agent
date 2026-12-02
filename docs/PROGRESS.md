@@ -2,6 +2,21 @@
 
 > 当前完整方案统一阅读 [DESIGN.md](DESIGN.md)。本文件只记录里程碑、实现状态与验证证据，不作为第二份设计。
 
+## M91 — Windows 绿灯与四个真缺陷修复（2026-12-02，服务 G2/G4：所有实现的功能都能正常运行）
+
+- **目标**：M90 之后继续打磨——「所有设计被实现、所有实现能正常运行」。本轮把 Windows 全量测试从 53 failed 清到 **0 failed（1409 passed / 79 skipped）**，过程中修出四个**跨平台真缺陷**（macOS 上被环境掩盖）。
+- **真缺陷修复（生产代码）**：
+  1. **D30 approve-then-refuse**（`proto/exec/agentic.py`）：后端 `none` 时执行类工具不再进审批队列——此前主人批准一个必然失败的动作。现在直接作为可观察拒绝回给模型（附出路：转文件产出/请主人开 `PROTO_EXEC_BACKEND=subprocess`），记入轨迹；无落盘计数与「3 次同失败换法」语义与 `_observe` 对齐（m80 契约）。
+  2. **自我认知割裂**（`proto/profile/self_facts.py` + `agent.self_snapshot`）：自我事实新增 `environment`（OS/机器/Python/执行后端/是否沙盒），聊天快通道新增「你运行在什么操作系统上」问句——回答注明「运行时注入的权威事实，不是推断」并报后端状态；执行自我与对话自我共享同一后端真值。M90 实验实证的「执行侧实证了 Windows、对话侧仍称不知道」消除。
+  3. **`failure_key` 忽略 base**（`proto/exec/observations.py`）：`base` 参数收了没传给诊断提取——旧结果无存档 diagnostics 时现场提取不裁绝对路径，判重键随工位漂移。macOS 靠工具运行时存好的字段掩盖。
+  4. **Windows 程序名带扩展**（`proto/exec/contracts.py` 新增 `program_name`）：`sys.executable` 在 Windows 是 `python.exe`，白名单/回执识别按 `Path(...).name` 比对必失败（`command_not_allowed:python.exe`）。归一化函数放参数契约层（codetools 与 engineering 共用，不让 exec 反向依赖 tools——结构不变量测试抓住了第一次放错位置）。
+  5. 附带：`proto/evolution/sandbox.py` 的 `preexec_fn`/清洁环境补 Windows 分支（与 M90 的 codetools 同口径，当时漏了这个文件）；工作区路径输出统一 `as_posix()`（`workspace._list`/`codetools.list_dir`/活动面板 recent_files）——相对路径契约是正斜杠，`valid_path` 本就拒绝反斜杠。
+- **测试平台标记（D31 偿还）**：`tests/conftest.py` 新增能力探测（符号链接可用性）与三个显式标记——`requires_symlink`（WinError 1314，需开发者模式）、`requires_posix_mode_bits`（Windows chmod 只映射只读标志）、`requires_auto_execution_backend`（run_* 按 WORKSPACE_WRITE 自动放行需要 sandbox-exec/runsc）；进化沙盒机制用例经 `sandbox_test_backend()` 在 Windows 显式 subprocess（机制不需要真隔离）；直调用例用 `subprocess_execution` fixture。**原则：环境不可达用带理由的 skip 表达，失败只留给真回归。**
+- **测试可移植化**（不降语义）：MSYS 路径归一（test_scripts）、profile 断言经 json_quote 转义（m61）、`BASE` 平台化前缀（m82）、`str(relative_to)`→`as_posix()`（m30）、CLI 桩 Windows 用 `.cmd`（m16/m18 bridge、integrations runsc 桩）、m65 回环 keep-alive 拆除竞态改 `Connection: close`（根因修复，非幂等 POST 不可重试）。
+- **进化后端 env 直通**：`agent._evolution` 改 `Sandbox(timeout_s=10, backend="")`——DESIGN §8.3 本就记载「传空 backend 时读 `PROTO_EVOLUTION_BACKEND`」，此前运行时从没传空，环境变量形同虚设。
+- **验证**：Windows Python 3.14.10 全量 `pytest -q`：**1409 passed / 79 skipped / 0 failed**（多轮复跑；曾出现一次回环套接字竞态，Connection: close 修复后未复现）。macOS 未重跑——本轮生产改动全部平台分支或契约修复，POSIX 路径为恒等变换；下轮在 macOS 复跑全量确认。
+- **登记**：D30/D31 偿还关闭；新登记 D32（Windows 隔离后端缺位——无人值守交付的结构性前提，建议 WSL2+runsc 路线）。
+
 ## M90 — Windows 平台适配与自主性监督实验（2026-12-01，服务 G4/G5：换机不换命，监督可复现）
 
 - **背景**：仓库首次在 Windows 11（Python 3.14.10）上整体运行。原状：`proto.runtime.agent`/`proto.web` **导入即崩**（`plan_evidence.py` 模块级 `os.O_DIRECTORY|O_NOFOLLOW` 在 Windows 不存在），61 个测试文件无法收集；CRLF 检出使技能 frontmatter 解析全链路失败。

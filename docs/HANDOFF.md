@@ -52,7 +52,7 @@ Windows 关键差异：
 | 执行后端 | **无沙盒后端**（runsc=Linux、sandbox-exec=macOS）。默认 `auto`→`none`：`run_python`/`run_command` 一律失败关闭。要真实执行需显式 `PROTO_EXEC_BACKEND=subprocess`（未隔离，**每次调用都要主人批准**，owner_only） |
 | 行尾 | 仓库钉死 LF（.gitattributes）；技能 frontmatter 解析已做 CRLF 容错。**别用 `core.autocrlf` 覆盖 eol=lf 属性** |
 | 单实例锁 | 走无 fcntl 的 fallback 路径；M90 修复了「陈旧锁不回收」和「os.kill(pid,0) 在 Windows 会真杀进程」两个 bug |
-| 测试 | 1362 passed / 72 failed / 45 skipped（Python 3.14.10）。失败三类：①沙盒/执行类测试按设计失败关闭（macOS 上过）；②符号链接安全测试需开发者模式/管理员（WinError 1314）；③少量执行依赖的衍生断言。完整清单见 PROGRESS M90 |
+| 测试 | **1409 passed / 79 skipped / 0 failed**（M91，Python 3.14.10）。跳过项全部带理由：符号链接需开发者模式、POSIX 权限位断言、run_* 自动放行需隔离后端；失败只留给真回归 |
 
 ### 2.3 控制台 API（脚本操作用）
 
@@ -111,6 +111,19 @@ proto/
 | `proto/skills/__init__.py` | frontmatter `split("---\n")` 对 CRLF 检出文件全数解析失败 | 读取后统一 `\r\n→\n` |
 | `.gitattributes`（新增） | Windows `autocrlf` 检出 CRLF 会破坏运行时 | `* text=auto eol=lf` |
 | `proto/system/instance_lock.py` | ①陈旧锁（进程死亡残留）不删除直接 `O_EXCL` → 重启必撞 FileExistsError；②`_pid_alive` 用 `os.kill(pid,0)`，**Windows 上这会 TerminateProcess 真杀目标** | ①死持有者 unlink 后重建；②Windows 用 `OpenProcess(SYNCHRONIZE)` 探测 |
+
+## 4b. M91 追加修复（2026-12-02，详见 PROGRESS M91）
+
+| 位置 | 问题 |
+|---|---|
+| `proto/exec/agentic.py` | D30：后端 none 时执行类工具进审批队列、批准后工具再拒（approve-then-refuse）——现在直接可观察拒绝+出路提示 |
+| `proto/profile/self_facts.py`+`agent.self_snapshot` | 自我认知割裂：environment（OS/机器/Python/后端）进自我事实与快通道问答 |
+| `proto/exec/observations.py` | `failure_key` 的 base 参数没传给诊断提取——判重键随工位漂移 |
+| `proto/exec/contracts.py` | Windows 程序名带 .exe 导致白名单/回执识别必失败——`program_name` 归一化（放契约层防 exec→tools 上行） |
+| `proto/evolution/sandbox.py` | preexec_fn/清洁环境补 Windows 分支（M90 漏网） |
+| `workspace._list`/`codetools.list_dir`/活动面板 | 路径输出统一 as_posix（相对路径契约是正斜杠） |
+
+测试侧：`tests/conftest.py` 的能力探测与三个显式标记（requires_symlink / requires_posix_mode_bits / requires_auto_execution_backend）；进化沙盒机制用例用 `sandbox_test_backend()`，直调用例用 `subprocess_execution`。
 
 ## 5. Windows 下的结构性边界（接手必读）
 

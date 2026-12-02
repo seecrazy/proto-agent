@@ -63,6 +63,17 @@ def _limit_resources():
         pass
 
 
+def _child_env() -> dict:
+    """清洁子进程环境；Windows 必须带 SystemRoot，否则 python 子进程初始化即失败。"""
+    env = {"PATH": os.environ.get("PATH", os.defpath)}
+    if platform.system() == "Windows":
+        for key in ("SystemRoot", "SYSTEMDRIVE", "COMSPEC", "PATHEXT"):
+            value = os.environ.get(key)
+            if value:
+                env[key] = value
+    return env
+
+
 def _sandbox_exec_profile(tmp: str) -> str:
     """写遏制 + 禁网（同 codetools：deny-default 会挡掉系统读导致进程被杀）。"""
 
@@ -124,13 +135,14 @@ class Sandbox:
             with open(os.path.join(tmp, "cases.json"), "w", encoding="utf-8") as f:
                 json.dump(cases, f, ensure_ascii=False)
             try:
+                # Windows 不支持 preexec_fn（M91 修，与 codetools._run_bounded 同口径）
                 proc = subprocess.run(
                     self._command(),
                     cwd=tmp,
                     timeout=self.timeout_s,
                     capture_output=True,
-                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
-                    preexec_fn=_limit_resources,
+                    env=_child_env(),
+                    preexec_fn=_limit_resources if platform.system() != "Windows" else None,
                 )
             except subprocess.TimeoutExpired:
                 return SandboxResult(total=len(cases), timeout=True,

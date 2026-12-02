@@ -16,7 +16,9 @@ from proto.exec.agentic import LOOP_SYSTEM, AgenticLoop
 from proto.runtime.agent import ProtoAgent
 from tests.test_engineering_skills import ScriptedEngineer, run_step, tool_step
 
-BASE = "/private/tmp/proto-ws/projects/wengu"
+import sys
+
+BASE = ("C:" if sys.platform == "win32" else "") + "/private/tmp/proto-ws/projects/wengu"
 
 
 def swift_build_failure():
@@ -610,7 +612,8 @@ def test_sandbox_still_denies_outside_writes_and_tcp(tmp_path):
 # ---- 原始输出裁剪不丢错误行；shell 语法直接拒并给出路（真实模型首跑发现） -------
 
 def test_run_command_result_carries_diagnostics_from_the_full_output(tmp_path, monkeypatch):
-    monkeypatch.setenv("PROTO_EXEC_BACKEND", "sandbox-exec")
+    import os
+    monkeypatch.setenv("PROTO_EXEC_BACKEND", "subprocess" if os.name == "nt" else "sandbox-exec")
     tools = CodeTools(tmp_path)
     (tmp_path / "p").mkdir()
     script = (
@@ -619,7 +622,7 @@ def test_run_command_result_carries_diagnostics_from_the_full_output(tmp_path, m
         "sys.stderr.write('p/Sources/a.swift:7:6: error: first problem\\n  7 | let x = foo\\n  8 | next\\n')\n"
         "for i in range(300): sys.stderr.write('more noise %d\\n' % i)\n"
         "sys.exit(1)\n")
-    result = tools.run_command(["python3", "-c", script], cwd="p")
+    result = tools.run_command([sys.executable, "-c", script], cwd="p")
     assert "p/Sources/a.swift:7:6: error: first problem" in "\n".join(result["diagnostics"])
     assert "  7 | let x = foo" in "\n".join(result["diagnostics"])          # 源码摘录跟着诊断走
     assert result["diagnostics"]                                   # 即使头尾裁剪把报错裁掉
@@ -628,7 +631,8 @@ def test_run_command_result_carries_diagnostics_from_the_full_output(tmp_path, m
 
 @MACOS_SANDBOX
 def test_run_command_report_keeps_errors_hidden_by_a_long_tail(tmp_path, monkeypatch):
-    monkeypatch.setenv("PROTO_EXEC_BACKEND", "sandbox-exec")
+    import os
+    monkeypatch.setenv("PROTO_EXEC_BACKEND", "subprocess" if os.name == "nt" else "sandbox-exec")
     tools = CodeTools(tmp_path)
     script = (
         "import sys\n"

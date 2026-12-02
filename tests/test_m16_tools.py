@@ -60,18 +60,22 @@ class TestFileTools:
 
 
 class TestPythonRunner:
+    @pytest.mark.usefixtures("subprocess_execution")
     def test_run_python_basic(self, tools):
         r = tools.run_python("print(1+1)")
         assert r["exit"] == 0 and r["stdout"].strip() == "2"
 
+    @pytest.mark.usefixtures("subprocess_execution")
     def test_run_python_stderr_and_nonzero(self, tools):
         r = tools.run_python("import sys; sys.stderr.write('boom'); sys.exit(3)")
         assert r["exit"] == 3 and "boom" in r["stderr"]
 
+    @pytest.mark.usefixtures("subprocess_execution")
     def test_run_python_timeout(self, tools):
         r = tools.run_python("import time; time.sleep(30)", timeout_s=2)
         assert r["exit"] != 0 and r["timeout"] is True
 
+    @pytest.mark.usefixtures("subprocess_execution")
     def test_run_python_cannot_see_host_env(self, tools, monkeypatch):
         monkeypatch.setenv("PROTO_RUNNER_PROBE", "secret")
         r = tools.run_python("import os; print(os.environ.get('PROTO_RUNNER_PROBE','CLEAN'))")

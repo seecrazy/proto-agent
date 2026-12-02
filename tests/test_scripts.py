@@ -12,6 +12,15 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 
 
+def _normalize_path(text):
+    """Windows 上脚本经 Git-Bash 运行时 pwd 输出 POSIX 风格（/d/Users/…）；
+    归一成解析后的本地路径再比较。macOS/Linux 上是恒等变换。"""
+    text = text.strip()
+    if len(text) > 3 and text[0] == "/" and text[1].isalpha() and text[2] == "/":
+        text = f"{text[1].upper()}:{text[2:]}"
+    return str(Path(text).resolve()).replace("\\", "/").lower()
+
+
 def test_start_console_runs_from_repo_root_and_forwards_args(tmp_path):
     shim = tmp_path / "bin"
     shim.mkdir()
@@ -30,6 +39,7 @@ def test_start_console_runs_from_repo_root_and_forwards_args(tmp_path):
                           env=env, capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, proc.stderr
     lines = recorded.read_text(encoding="utf-8").splitlines()
-    assert lines[0] == str(REPO), "工作目录必须是仓库根（proto 包按 cwd 解析）"
+    assert _normalize_path(lines[0]) == _normalize_path(str(REPO)), \
+        "工作目录必须是仓库根（proto 包按 cwd 解析）"
     assert lines[1:] == ["-u", "-m", "proto.web",
                          "--data-dir", "./proto_data", "--port", "1"]

@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import requires_posix_mode_bits, requires_symlink
+
 from proto.exec.agentic import AgenticLoop
 from proto.exec.contracts import object_schema
 from proto.kernel.anchor import Channel
@@ -169,6 +171,7 @@ def test_active_profile_edits_and_key_actions(tmp_path, endpoint):
     assert received[-1]["headers"]["X-Api-Key"] == ""
 
 
+@requires_posix_mode_bits
 def test_persistence_bootstrap_and_private_view(tmp_path):
     main = OpenAICompatClient("http://localhost:1234/v1", "private-main", "main")
     fast = AnthropicCompatClient("http://localhost:1234/anthropic", "private-fast", "fast")
@@ -327,6 +330,7 @@ def test_custom_injection_retains_identity_and_disabled_fast_until_selection(tmp
 
 
 @pytest.mark.parametrize("damage", ["json", "version", "duplicate", "unknown", "oversize", "symlink"])
+@requires_symlink
 def test_bad_reload_preserves_running_selection(tmp_path, damage):
     catalog = ModelCatalog(tmp_path)
     save(catalog, profile())

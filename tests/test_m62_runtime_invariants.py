@@ -4,6 +4,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from tests.conftest import requires_symlink
+
 from proto.exec.agentic import AgenticLoop
 from proto.exec.approval import ActionProposal
 from proto.tools.codetools import CodeTools
@@ -462,6 +464,7 @@ def test_switching_workspace_rebinds_command_tool(agent, tmp_path, monkeypatch):
     assert agent.tools.get("run_command")(["python3"])["root"] == new
 
 
+@requires_symlink
 def test_grep_cannot_read_outside_symlink(tmp_path):
     tools = CodeTools(tmp_path / "workspace")
     secret = tmp_path / "owner.key"
@@ -470,6 +473,7 @@ def test_grep_cannot_read_outside_symlink(tmp_path):
     assert tools.grep("needle") == []
 
 
+@requires_symlink
 def test_grep_can_read_symlink_inside_workspace(tmp_path):
     tools = CodeTools(tmp_path / "workspace")
     tools.write_file("real.txt", "safe needle")

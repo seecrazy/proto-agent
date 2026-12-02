@@ -462,7 +462,9 @@ class TestM8Endpoints:
                             {"approved": True}, token=server.token)
         assert status == 200 and data["reason"] == "no_checkpoint"
 
-    def test_evolution_testset_and_mutate(self, server):
+    def test_evolution_testset_and_mutate(self, server, monkeypatch):
+        monkeypatch.setenv("PROTO_EVOLUTION_BACKEND",
+                           "subprocess" if __import__('os').name == 'nt' else "auto")
         status, data = call(server, "POST", "/api/evolution/testset",
                             {"input": [" a "], "expected": "a"}, token=server.token)
         assert status == 200 and data["testset_count"] == 1

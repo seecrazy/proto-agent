@@ -10,6 +10,8 @@ from urllib.error import HTTPError, URLError
 
 import pytest
 
+from tests.conftest import requires_posix_mode_bits
+
 from proto.exec.agentic import LOOP_SYSTEM
 from proto.llm import breaker as model_breaker
 from proto.llm.breaker import model_wait_reason
@@ -88,6 +90,7 @@ def complete(agent, *, fast=False, foreground=False):
     return agent._complete(agent.llm_fast if fast else agent.llm, "system", "user text", foreground=foreground)
 
 
+@requires_posix_mode_bits
 def test_legacy_catalog_and_group_choice_survive_restart(tmp_path, provider, capsys):
     catalog = ModelCatalog(tmp_path)
     save(catalog, profile("large", "https://large.invalid/v1"))

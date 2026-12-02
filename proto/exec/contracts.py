@@ -1,6 +1,10 @@
 """Shared tool parameter descriptions and side-effect-free validation."""
 from __future__ import annotations
 
+from pathlib import Path
+import os
+
+
 import copy
 import inspect
 import math
@@ -187,3 +191,19 @@ def checked_arguments(name, arguments, schema):
                 break
     validate(normalized, schema)
     return normalized
+
+
+def program_name(value: str) -> str:
+    """白名单/回执识别用的程序名：Windows 剥离可执行扩展（python.exe → python）。
+
+    sys.executable 在 Windows 上带 .exe，直接比对 Path(...).name 会把合法命令
+    判成 command_not_allowed / 识别不出验证回执（M91 生产实证）。放在参数
+    契约层：codetools 与 engineering 共用，且不让 exec 反向依赖 tools。
+    """
+    name = Path(value).name
+    if os.name == "nt":
+        lowered = name.lower()
+        for suffix in (".exe", ".cmd", ".bat", ".com"):
+            if lowered.endswith(suffix) and len(name) > len(suffix):
+                return name[: -len(suffix)]
+    return name

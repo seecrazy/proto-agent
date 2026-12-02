@@ -6,6 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from tests.conftest import requires_symlink
+
 from proto.exec.context import ContextError, create_context, load_instructions, render_context
 from proto.exec.plan_evidence import EvidenceError, OutputEvidence
 from proto.llm.client import LLMClient
@@ -85,6 +87,7 @@ def test_override_priority_is_directory_scoped_and_pinned_in_session(tmp_path):
     assert fresh["active_instructions"] == ["AGENTS.override.md", "sibling/AGENTS.md"]
 
 
+@requires_symlink
 def test_invalid_override_does_not_fall_back_to_default(tmp_path):
     _, agent, _ = members(tmp_path)
     root = agent.code_workspace.root
@@ -256,6 +259,7 @@ def test_out_of_scope_output_is_rejected_at_enqueue(tmp_path, path):
     assert fleet.runs.list() == []
 
 
+@requires_symlink
 def test_output_reader_rejects_links_nonregular_and_oversize(tmp_path):
     _, agent, _ = members(tmp_path)
     root = agent.code_workspace.root

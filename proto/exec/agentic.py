@@ -839,6 +839,35 @@ class AgenticLoop:
                 last_sigs.append(signature)
                 continue
             last_sigs.append(signature)
+            if tool in COMMAND_TOOLS and self._agent.code_workspace.execution_backend() == "none":
+                # D30（2026-12-01 Windows 实验实证）：后端关闭时执行类工具对任何
+                # 批准都不可执行。此前仍按 owner_only 进审批队列，主人批准后工具
+                # 内部再拒 execution_disabled——批准被浪费在必败动作上，界面叙事
+                # 也不诚实。现在直接作为可观察拒绝回给模型并给出路（撞墙条款）。
+                refusal = ("拒绝执行：本机当前没有可用的执行后端（execution_disabled），"
+                           "这个限制不因批准而改变，不要重复提交执行类动作。"
+                           "出路：继续用 write_file/edit_file 完成可落盘的一切；需要真实"
+                           "运行/编译时，在交付报告《需要主人提供》中写明：请主人设置 "
+                           "PROTO_EXEC_BACKEND=subprocess（未隔离执行，逐次审批）。")
+                observations.append(f"{tool}({target_args(arguments)}) → {refusal}")
+                trace.append({"step": step, "tool": tool, "args": arguments,
+                              "category": decision.get("category", "read_draft"),
+                              "note": (decision.get("note") or "")[:60],
+                              "result": "execution_disabled: 无执行后端（未进审批队列）",
+                              "ok": False, "ts": time.time()})
+                # 与 _observe 相同的无落盘计数语义：拒绝执行也不算产出，
+                # 交替「跑校验→读文件」烧步数同样要被 4 步提示拦下（m80 契约）。
+                session["explore_run"] += 1
+                session["dry_run"] = session.get("dry_run", 0) + 1
+                if session["explore_run"] >= 4:
+                    observations.append(
+                        "提示：已连续 4 步没有落盘修改。若这是只读分析，给出结论和可回查位置即可结束；"
+                        "交付任务禁止继续 list_dir/read_file/grep/重复跑诊断命令——"
+                        "下一步必须用 write_file/edit_file 修改文件，或跑能推进验收的验证命令。")
+                    session["explore_run"] = 0
+                self._note_failure("execution_disabled")
+                self._save()
+                continue
             step_task_id = f"{task_id}-{step}"
             step_note = decision.get("note") or ""
             session["pending_call"] = {"task_id": step_task_id, "step": step, "tool": tool,

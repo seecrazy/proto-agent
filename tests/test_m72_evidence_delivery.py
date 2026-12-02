@@ -13,6 +13,8 @@ from urllib.error import HTTPError
 
 import pytest
 
+from tests.conftest import requires_auto_execution_backend, requires_symlink
+
 from proto.exec.agentic import LOOP_SYSTEM
 from proto.tools.codetools import CodeTools, _darwin_build_dirs
 from proto.llm.client import AnthropicCompatClient, ModelPressureWait, OpenAICompatClient
@@ -220,6 +222,7 @@ def test_mapped_legacy_project_is_adopted_without_renaming(tmp_path):
 
 
 @pytest.mark.parametrize("obstruction", ["file", "symlink"])
+@requires_symlink
 def test_unusable_saved_project_pauses_before_model_and_retries_same_path(tmp_path, obstruction):
     model = Scripted()
     agent = ProtoAgent(tmp_path, llm=model)
@@ -241,6 +244,7 @@ def test_unusable_saved_project_pauses_before_model_and_retries_same_path(tmp_pa
     assert main_project(agent, goal) == directory
 
 
+@requires_auto_execution_backend
 def test_iphone_acceptance_requires_app_test_and_fresh_source_evidence(tmp_path, monkeypatch):
     model = Scripted(passed=True)
     agent = ProtoAgent(tmp_path, llm=model)

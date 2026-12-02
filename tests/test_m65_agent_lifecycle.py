@@ -364,7 +364,9 @@ def test_timeout_rechecks_after_decision_and_before_quota(manager, monkeypatch):
 
 
 def call(server, path, payload=None, *, token=True, agent_id=None):
-    headers = {"Content-Type": "application/json"}
+    # Connection: close——Windows 回环 keep-alive 拆除偶发 10053 且响应可能已
+    # 送达服务端（重发非幂等 POST 会得 409），逐请求新连接根除竞态。
+    headers = {"Content-Type": "application/json", "Connection": "close"}
     if token:
         headers["X-Proto-Token"] = server.token
     if agent_id:

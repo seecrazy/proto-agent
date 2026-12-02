@@ -1,5 +1,7 @@
 import pytest
 
+from tests.conftest import requires_symlink
+
 from proto.runtime.agent import ProtoAgent
 from proto.work.delivery import main_project, project_slug
 
@@ -60,6 +62,7 @@ def test_terminal_binding_reserves_short_name_even_without_folder(agent):
     assert main_project(agent, done) == short
 
 
+@requires_symlink
 def test_case_insensitive_disk_conflict_and_broken_link_get_a_suffix(agent):
     goal = agent.goal_tree.add("Notes App", "long")
     root = agent.code_workspace.root / "projects"
@@ -85,6 +88,7 @@ def test_shared_project_is_kept_and_shown_as_dropped_in_index(agent):
 
 
 @pytest.mark.parametrize("archive_entry", ["occupied", "symlink"])
+@requires_symlink
 def test_dropping_legacy_project_never_writes_through_or_over_existing_archive(agent, tmp_path, archive_entry):
     goal = agent.goal_tree.add("老项目", "mid")
     directory = "projects/old-project"

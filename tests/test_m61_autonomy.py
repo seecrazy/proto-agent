@@ -188,7 +188,8 @@ class TestLocalVerificationTools:
         protected = tmp_path / "data"
         ct = CodeTools(tmp_path / "ws", protected_paths=[protected])
         profile = ct._sandbox_exec_profile("/tmp/proto-test")
-        assert f"(deny file-read* (subpath \"{protected.resolve()}\"))" in profile
+        expected = str(protected.resolve()).replace("\\", "\\\\")
+        assert f"(deny file-read* (subpath \"{expected}\"))" in profile
         assert "(deny network*)" in profile
 
     def test_owner_only_tool_cannot_use_auto_quota(self, tmp_path, monkeypatch):

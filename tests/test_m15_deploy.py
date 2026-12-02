@@ -6,8 +6,11 @@ import stat
 
 import pytest
 
+from tests.conftest import requires_posix_mode_bits
+
 
 class TestEnvFile:
+    @requires_posix_mode_bits
     def test_env_file_written_with_0600_and_exports(self, tmp_path):
         from proto.setup import ensure_env_file
 

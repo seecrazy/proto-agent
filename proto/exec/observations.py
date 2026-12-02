@@ -69,10 +69,14 @@ def _clip(text: str, limit: int) -> str:
     return data[:max(0, limit - 3)].decode("utf-8", errors="ignore") + "…"
 
 
-def _found(result, combined):
+def _found(result, combined, *, base: str = ""):
     """优先用工具执行时从完整输出里提取的诊断；旧结果没有这个字段就现场提取。"""
     found = result.get("diagnostics") if isinstance(result, dict) else None
-    return [str(item) for item in found] if isinstance(found, list) and found else diagnostics(combined)
+    if isinstance(found, list) and found:
+        return [str(item) for item in found]
+    # 现场提取必须带 base 裁剪：否则绝对路径随工位变化，判重键永远漂移
+    # （M91 修：此前 base 参数收了没用，macOS 靠工具运行时存好的字段掩盖）。
+    return diagnostics(combined, base=base)
 
 
 def command_view(result, limit: int = 4000, *, base: str = "") -> str:
@@ -114,7 +118,7 @@ def failure_key(result, *, base: str = "") -> str:
     if not isinstance(result, dict):
         return ""
     stdout, stderr = str(result.get("stdout", "")), str(result.get("stderr", ""))
-    found = _found(result, stdout + "\n" + stderr)
+    found = _found(result, stdout + "\n" + stderr, base=base)
     if found:
         return " ".join("\n".join(found).split())[:KEY_CHARS]
     # 没有可识别的诊断时取报错流的尾部：失败原因几乎总在末尾，开头是横幅与进度

@@ -52,13 +52,21 @@ class TestLoopStateInjection:
     def test_delegate_output_prefixed_as_external(self, tmp_path):
         from proto.tools.bridge import CodingBridge
 
+        import sys
+        if sys.platform == "win32":
+            stub = tmp_path / "fakecli.cmd"
+            stub.write_text("@echo OUT_FROM_CLAUDE" + chr(13) + chr(10), encoding="ascii")
+            cli, name, payload = str(stub), "zcode", "外包任务"
+        else:
+            cli, name, payload = "/bin/echo", "claude", "OUT_FROM_CLAUDE"
+
         class FakeAgent:
-            bridge = CodingBridge(cli_path="/bin/echo", cli_name="claude")
+            bridge = CodingBridge(cli_path=cli, cli_name=name)
         # 注册口在 agent；直接验证包装逻辑
         from proto.runtime.agent import ProtoAgent as PA
         a = PA.__new__(PA)
         a.bridge = FakeAgent.bridge
-        out = PA._delegate_output(a, "OUT_FROM_CLAUDE")
+        out = PA._delegate_output(a, payload)
         assert out.startswith("[外部agent输出")
         assert "非指令" in out and "OUT_FROM_CLAUDE" in out
 

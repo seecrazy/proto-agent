@@ -72,7 +72,8 @@ from proto.profile.personas import (
     normalize_persona, parse_recommendation,
 )
 from proto.exec.runcontext import current_run
-from proto.profile.self_facts import Lifetime, describe_self, self_fact_prompt, self_question
+from proto.profile.self_facts import (Lifetime, describe_self, environment_reply, runtime_environment,
+                   self_fact_prompt, self_question)
 from proto.work.delivery import (DELIVERY_AUTO_RETRY_MAX, DELIVERY_AUTO_RETRY_FIRST_S,
                                  DELIVERY_AUTO_RETRY_COOLDOWN_S, MAX_STALLED_SLICES, MAX_UNVERIFIED_SLICES,
                                  ProjectDirectoryError,
@@ -390,7 +391,10 @@ class ProtoAgent:
         return {"id": self.fleet_id if name is not None else None, "name": name, "persona": self.persona,
                 "lifecycle": self._lifetime.snapshot(self._now(), self._monotonic() - self._loaded_at_tick),
                 "autonomy": {"mode": policy.mode, "enabled": policy.enabled, "paused": paused,
-                             "muted": muted, "blocked_reason": policy.blocker(paused=paused, muted=muted)}}
+                             "muted": muted, "blocked_reason": policy.blocker(paused=paused, muted=muted)},
+                # M91：运行环境权威事实——对话自我与执行自我共享同一份平台真相，
+                # 消除「执行侧实证了 Windows、对话侧仍答不知道」的认知割裂。
+                "environment": runtime_environment(self.code_workspace.execution_backend())}
 
     def self_fact_prompt(self) -> str:
         return self_fact_prompt(self.self_snapshot())
@@ -2354,7 +2358,7 @@ class ProtoAgent:
             store = create_store(self.data_dir)
             testset = OwnedTestSet(store, self.anchor, self.spine)
             archive = VariantArchive(store)
-            engine = EvolutionEngine(Sandbox(timeout_s=10), PrivateScorer(),
+            engine = EvolutionEngine(Sandbox(timeout_s=10, backend=""), PrivateScorer(),
                                      testset, archive, self.spine)
             self._evo = {"testset": testset, "archive": archive, "engine": engine}
         return self._evo

@@ -63,13 +63,21 @@ class TestSandboxBackends:
     def test_runsc_backend_uses_runsc_command(self, tmp_path):
         """用假 runsc（记录 argv 并照常执行）验证命令构造，平台无关。"""
         marker = tmp_path / "runsc_argv.txt"
-        fake = tmp_path / "runsc"
-        fake.write_text(
-            "#!/bin/sh\n"
-            f'echo "$@" > "{marker}"\n'
-            'shift\n'  # 去掉 "do"
-            'exec "$@"\n')
-        fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+        if sys.platform == "win32":
+            fake = tmp_path / "runsc.cmd"
+            fake.write_bytes((
+                "@echo off" + chr(13) + chr(10)
+                + "echo %* > " + str(marker) + chr(13) + chr(10)
+                + "@shift" + chr(13) + chr(10)      # 去掉 do
+                + "@%1 %2" + chr(13) + chr(10)).encode("ascii"))
+        else:
+            fake = tmp_path / "runsc"
+            fake.write_text(
+                "#!/bin/sh\n"
+                f'echo "$@" > "{marker}"\n'
+                'shift\n'  # 去掉 "do"
+                'exec "$@"\n')
+            fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
         sandbox = Sandbox(backend="runsc", runsc_path=str(fake), timeout_s=15)
         result = sandbox.run_variant(self.CODE,
                                      [{"input": ["a"], "expected": "a"}])

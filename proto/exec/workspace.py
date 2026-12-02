@@ -73,7 +73,9 @@ class ScratchWorkspace:
         return dst
 
     def _list(self, base: Path) -> List[str]:
-        return sorted(str(p.relative_to(base)) for p in base.rglob("*") if p.is_file())
+        # 工作区相对路径契约是 POSIX 分隔符（模型/校验/接力日志都按 / 处理；
+        # plan_evidence.valid_path 直接拒绝反斜杠）——Windows 上不漏平台分隔符。
+        return sorted(p.relative_to(base).as_posix() for p in base.rglob("*") if p.is_file())
 
     def list_scratch(self) -> List[str]:
         return self._list(self._scratch)

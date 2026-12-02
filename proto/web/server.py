@@ -873,7 +873,7 @@ def _activity_view(agent: ProtoAgent) -> dict:
                 row["files"] += 1
                 row["last_write"] = max(row["last_write"], round(st.st_mtime))
             if st.st_mtime >= cutoff:
-                files.append({"path": str(relative),
+                files.append({"path": relative.as_posix(),
                               "mtime": round(st.st_mtime), "size": st.st_size})
         files.sort(key=lambda x: -x["mtime"])
     evs = []

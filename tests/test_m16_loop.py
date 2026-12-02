@@ -5,6 +5,8 @@ import stat
 
 import pytest
 
+from tests.conftest import requires_auto_execution_backend
+
 from proto.exec.agentic import AgenticLoop
 from proto.llm.client import LLMClient
 
@@ -32,6 +34,7 @@ def agent(tmp_path):
 
 
 class TestAgenticLoop:
+    @requires_auto_execution_backend
     def test_observe_act_until_done(self, agent):
         agent.llm.decisions = [
             "先写脚本再运行验证",                       # plan 调用（M19）
@@ -91,6 +94,7 @@ class TestAgenticLoop:
 
 
 class TestAgentTaskUsesLoop:
+    @requires_auto_execution_backend
     def test_run_task_uses_agentic_loop(self, agent):
         agent.llm.decisions = [
             "好的。",                                    # acceptance 生成（M23，不可解析→空）
@@ -106,9 +110,14 @@ class TestAgentTaskUsesLoop:
 class TestCodingBridge:
     def test_detects_and_invokes_external_cli(self, tmp_path, agent):
         from proto.tools.bridge import CodingBridge
-        fake = tmp_path / "fakeclaude"
-        fake.write_text('#!/bin/sh\necho "CLAUDE_SAYS_OK"\n')
-        fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+        import sys
+        if sys.platform == "win32":
+            fake = tmp_path / "fakeclaude.cmd"
+            fake.write_text("@echo CLAUDE_SAYS_OK" + chr(13) + chr(10), encoding="ascii")
+        else:
+            fake = tmp_path / "fakeclaude"
+            fake.write_text('#!/bin/sh\necho "CLAUDE_SAYS_OK"\n')
+            fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
         bridge = CodingBridge(cli_path=str(fake), cli_name="claude")
         assert bridge.available
         out = bridge.delegate("修复登录超时")

@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import requires_symlink
+
 from proto.exec.agentic import LOOP_SYSTEM, AgenticLoop
 from proto.tools.codetools import CodeTools
 from proto.exec.engineering import (capability_question, command_check, inspect_build, requested_checks,
@@ -120,6 +122,7 @@ def test_probe_separates_runner_command_path_and_approval(tmp_path, monkeypatch,
         assert agent.code_workspace.run_command(["xcodebuild", "-version"])["reason"] == reason
 
 
+@requires_symlink
 def test_probe_and_command_do_not_expose_paths_outside_the_workspace(tmp_path, monkeypatch):
     monkeypatch.setenv("PROTO_EXEC_BACKEND", "none")
     outside = tmp_path / "outside"

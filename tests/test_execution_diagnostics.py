@@ -9,6 +9,8 @@ from urllib.error import HTTPError, URLError
 
 import pytest
 
+from tests.conftest import requires_posix_mode_bits, requires_symlink
+
 from proto import run
 from proto.llm.breaker import describe_model_failure, model_wait_reason
 from proto.llm.client import AnthropicCompatClient, LLMError, ModelPressureWait, OpenAICompatClient
@@ -178,6 +180,7 @@ def test_recovery_is_logged_as_the_committed_run_state(tmp_path):
 
 
 @pytest.mark.parametrize("source", ["cli", "web"])
+@requires_posix_mode_bits
 def test_entrypoints_start_and_close_private_execution_log(tmp_path, monkeypatch, source):
     monkeypatch.chdir(tmp_path)
     if source == "cli":
@@ -202,6 +205,7 @@ def test_entrypoints_start_and_close_private_execution_log(tmp_path, monkeypatch
     assert stat.S_IMODE((tmp_path / LOG_NAME).parent.stat().st_mode) == 0o700
 
 
+@requires_posix_mode_bits
 def test_log_rotates_and_filters_unknown_fields_and_reasons(tmp_path, monkeypatch):
     monkeypatch.setattr(execution_log, "_MAX_BYTES", 520)
     with execution_logging(tmp_path, "cli"):
@@ -218,6 +222,7 @@ def test_log_rotates_and_filters_unknown_fields_and_reasons(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("linked_path", ["directory", "file"])
+@requires_symlink
 def test_log_does_not_follow_links(tmp_path, capsys, linked_path):
     target = tmp_path / "unrelated"
     log = tmp_path / LOG_NAME

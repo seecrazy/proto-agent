@@ -18,6 +18,8 @@ import urllib.request
 
 import pytest
 
+from tests.conftest import requires_posix_mode_bits, requires_symlink
+
 from proto.tools.codetools import CodeTools, MAX_EDIT
 from proto.exec.router import Router, Task, ToolRegistry
 from proto.exec.workspace import ScratchWorkspace
@@ -105,6 +107,7 @@ class TestCapabilityPolicy:
 
 # ---------------------------------------------------------------- 边界
 class TestWorkspaceBoundary:
+    @requires_symlink
     def test_codetools_symlink_escape_rejected(self, tmp_path):
         ct = CodeTools(tmp_path / "ws")
         ct.write_file("in.txt", "ok")
@@ -116,6 +119,7 @@ class TestWorkspaceBoundary:
         with pytest.raises(ValueError):
             ct.write_file("evil.txt", "tamper")
 
+    @requires_symlink
     def test_scratch_workspace_symlink_escape_rejected(self, tmp_path):
         ws = ScratchWorkspace(tmp_path / "ws")
         outside = tmp_path / "outside.txt"
@@ -251,7 +255,9 @@ class TestEvolutionGates:
         result = agent.evolve("def solve(x):\n    return x\n")
         assert not result["merged"] and result["reason"] == "empty_testset"
 
-    def test_promote_requires_real_sandbox_record(self, tmp_path):
+    def test_promote_requires_real_sandbox_record(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("PROTO_EVOLUTION_BACKEND",
+                           "subprocess" if __import__('os').name == 'nt' else "auto")
         agent = make_agent(tmp_path)
         engine, _ = self._evo(agent)
 
@@ -347,6 +353,7 @@ class TestWebHardening:
 
 # ---------------------------------------------------------------- 令牌稳定
 class TestTokenStability:
+    @requires_posix_mode_bits
     def test_generated_token_persisted_and_stable(self, tmp_path, monkeypatch):
         """无 proto.env 时首启生成并持久化；重启（重新 load env）令牌不变。"""
         from proto.config import load_default_env

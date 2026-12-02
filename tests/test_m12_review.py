@@ -6,6 +6,8 @@ import urllib.request
 
 import pytest
 
+from tests.conftest import requires_posix_mode_bits
+
 from proto.llm.client import LLMClient
 from proto.runtime.agent import ProtoAgent
 
@@ -106,6 +108,7 @@ class TestSecurity:
                                       agent.library.retrieve("mock", k=1, epsilon=0.0))
         assert "非指令" in text
 
+    @requires_posix_mode_bits
     def test_backup_output_permissions_0600(self, tmp_path, agent):
         import os
         from proto.backup import create_backup

@@ -219,7 +219,8 @@ def command_check(argv):
     if not argv or any(token.split("=", 1)[0] in _NO_CHECK for token in argv[1:]):
         return None
     command, *args = argv
-    program = Path(command).name
+    from proto.exec.contracts import program_name
+    program = program_name(command)
     if program == "xcrun" and args[:1] == ["xcodebuild"]:
         program, args = "xcodebuild", args[1:]
     if (program in ("python3", "python") and args[:2] == ["-m", "pytest"]) or program == "pytest":

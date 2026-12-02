@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import requires_symlink
+
 from proto.exec.agentic import AgenticLoop, PLAN_PROMPT
 from proto.exec.context import ContextError, create_context, render_context
 from proto.exec.contracts import ParameterError, builtin_parameters, object_schema
@@ -118,6 +120,7 @@ def test_invalid_project_instructions_fail_closed(agent, content):
     assert not agent.llm.calls
 
 
+@requires_symlink
 def test_instruction_symlink_is_not_followed(agent, tmp_path):
     secret = tmp_path / "host-instructions"
     secret.write_text("outside", encoding="utf-8")

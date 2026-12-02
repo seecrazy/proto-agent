@@ -63,7 +63,7 @@ class TestProjectWorkspace:
         node = agent.goal_tree.select_executable("开发浏览器插件")
         result = agent.work_on_goal(node)
         assert result["status"] in ("verified", "completed")
-        files = [str(p.relative_to(agent.code_workspace.root))
+        files = [p.relative_to(agent.code_workspace.root).as_posix()
                  for p in agent.code_workspace.root.rglob("*") if p.is_file()]
         assert files and all(f.startswith("projects/") for f in files), files
         assert "开发浏览器插件" in (agent.code_workspace.root / "projects/README.md").read_text()

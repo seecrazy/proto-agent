@@ -119,7 +119,9 @@ class TestEvolutionAuthorizer:
 
 
 class TestCanaryPromotion:
-    def test_full_code_track_pipeline_canary_to_default(self, tmp_path):
+    def test_full_code_track_pipeline_canary_to_default(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("PROTO_EVOLUTION_BACKEND",
+                           "subprocess" if __import__('os').name == 'nt' else "auto")
         """端到端：沙盒评估→canary→影子双跑→人工 PR→default。"""
         import time as _time
 
@@ -142,7 +144,8 @@ class TestCanaryPromotion:
         archive = VariantArchive(store)
         parent = archive.add("def solve(items):\n    return '|'.join(items)\n",
                              parent_id=None, score=0.5, status="default")
-        engine = EvolutionEngine(Sandbox(timeout_s=10), PrivateScorer(), testset, archive, spine)
+        from tests.conftest import sandbox_test_backend
+        engine = EvolutionEngine(Sandbox(timeout_s=10, backend=sandbox_test_backend()), PrivateScorer(), testset, archive, spine)
         decision = engine.evaluate("def solve(items):\n    return '|'.join(str(x).strip() for x in items)\n",
                                    parent_id=parent.id)
         assert decision.merged and decision.status == "canary"
