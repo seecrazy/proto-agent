@@ -603,8 +603,7 @@ class _Handler(BaseHTTPRequestHandler):
                 amount = parse_amount(val)
                 if amount is None:
                     return self._json(400, {"error": "bad_amount",
-                                            "hint": f"{key}={val!r} 无法解析"
-                                                    "（支持 8k/16万/1.2M/数字）"})
+                                            "hint": "上限格式无效（支持 0 / 8k / 16万 / 1.2M / 非负数字）"})
                 pool, unit = fields[key]
                 applied.setdefault(pool, {})[unit] = amount
             if applied:

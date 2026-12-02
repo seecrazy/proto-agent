@@ -106,6 +106,25 @@ def test_force_act_returns_human_readable_specific_reason(tmp_path):
     assert "未接 LLM" in result["reason"]
 
 
+def test_force_act_blocked_reason_is_human_chinese(tmp_path):
+    from proto.runtime.agent import ProtoAgent
+    from proto.runtime.autonomy import AutonomyPolicy
+    agent = ProtoAgent(data_dir=tmp_path / "blocked", goal_interval_s=10 ** 9,
+                       webtools=dead_web(), initial_autonomy=AutonomyPolicy(enabled=False, mode="manual"))
+    r = agent.force_act()
+    assert r["acted"] is False
+    assert r["reason_code"] == "not_enabled"
+    assert r["reason"] != "not_enabled" and "尚未启用" in r["reason"]
+    agent.configure_autonomy(enabled=True, mode="manual")
+    r2 = agent.force_act()
+    assert r2["reason_code"] == "manual_only"
+    assert r2["reason"] != "manual_only" and "仅指派" in r2["reason"]
+    agent.set_fleet_paused(True)
+    r3 = agent.force_act()
+    assert r3["reason_code"] == "fleet_paused"
+    assert r3["reason"] != "fleet_paused" and "暂停" in r3["reason"]
+
+
 def test_force_act_serializes_work_result_for_ui(agent):
     agent.state.set_within_bounds("desires.curiosity_gap", 0.95)
     result = agent.force_act()

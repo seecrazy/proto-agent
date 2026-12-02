@@ -1333,8 +1333,15 @@ class ProtoAgent:
         if reason:
             suggestion = ((self.maybe_proactive() or self.autonomy_view()["suggestion"])
                           if reason == "suggestions_only" else "")
+            blocked_text = {
+                "muted": "已静音——解除静音后再试",
+                "not_enabled": "后台自主工作尚未启用——请先在卡片点「启用自治」并设为自动执行",
+                "fleet_paused": "该 Agent 已暂停——恢复后再试",
+                "manual_only": "当前为「仅指派」模式——如需自主行动请在自治设置切换为自动执行",
+                "suggestions_only": "当前为「仅建议」模式——不会自动执行任务",
+            }
             return {"acted": False, "reason_code": reason, "message": suggestion or "",
-                    "reason": "已静音——解除静音后再试" if reason == "muted" else reason}
+                    "reason": blocked_text.get(reason, reason)}
         gap = self.state.get("desires.curiosity_gap")
         threshold = self.state.desires["curiosity_gap"]["threshold"]
         if gap < threshold:

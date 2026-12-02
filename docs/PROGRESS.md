@@ -2,6 +2,20 @@
 
 > 当前完整方案统一阅读 [DESIGN.md](DESIGN.md)。本文件只记录里程碑、实现状态与验证证据，不作为第二份设计。
 
+## M95 — 交叉检查打磨：8 项控制台交互断裂、错误路径裸码与边界条件修复（2026-12-02）
+
+- **方法（多路交叉检查 workflow）**：两条独立 `adversarial-reviewer`（前端交互 / 后端边界）+ 干净临时库真实浏览器全路径首访走查三路交叉发现，核实剔除误报后集中修复，再经重启浏览器实测 + 第二轮独立 `adversarial-reviewer` 审 diff 交叉复审。
+- **修复清单**：
+  1. **伙伴视角刷新状态撕裂**（`proto/web/index.html`）：`bootPanels()` 同步分发前先恢复 `proto-view=pal` 并同步顶栏按钮文案为「工程视角」，避免刷新后按钮反转、「工程」页签残留成死按钮或右栏空白；内在状态参数提示补 `.tech` 类在伙伴视角隐藏。
+  2. **参数名点击死交互 + 额度行内编辑保活 + 调用次数与 0 上限**（`proto/web/index.html`、`proto/kernel/budgets.py`、`proto/web/server.py`）：参数名绑定 `onParamNameClick` 真正可点击锁定/解锁；`renderBudgetPanel` 检测到行内 `<input>` 时跳过 8 秒轮询重绘防输入销毁；`调用次数` 上限开放行内点击修改（`global_calls`）；`parse_amount` 与 `/api/budget/caps` 支持 `0` 上限（对齐底层 `set_caps` 与舰队额度 0=停用语义），报错提示去掉 Python `val!r` repr。
+  3. **高频入口消除裸英文码 / `undefined` / 审计链全英文**（`proto/runtime/agent.py`、`proto/web/index.html`）：`force_act` 阻塞时保留 `reason_code` 并将人读 `reason` 全量中文化，收件箱 `行动未成：…` 按系统消息渲染；`decide()` 拒绝 run 关联提议时防护 `r.threshold != null` 消除 `undefined`，同意返回 `queued` 等状态中文化；`renderTaskResult` / `runTask` / `resumeTask` 去掉 `queued:` 前缀与 `JSON.stringify` 裸泄并补 `catch` 中文错误映射；提升 `AUDIT_EVT` 并挂 `window.__EVT` 让审计链 20 条全部显示中文事件标签。
+  4. **空舰队态收口**（`proto/web/index.html`）：`resetLiveWork("")` 的 `#chain-head` 改为「舰队暂无 Agent。」不再永卡「同步中…」；进入/退出 `fleet-empty` 时通过 `_catHidden` + `catFallbackAfterViewSwitch` 自动切到有内容的舰队级页签（左「概览」/右「项目」），消除空舰队空白右栏；`modelAction()` 在空舰队时跳过 `/api/state` 刷新，消除误报「顶栏刷新失败」。
+  5. **项目 · 交付与验收空态与报错落地**（`proto/web/index.html`）：无项目时 `#delivery-select` 显示禁用态「暂无项目」并清空描述；`createDelivery`/`createWork`/`changeWork` 补 `catch` 与 `deliveryError` 中文映射落到 `#delivery-err`；交付项阻塞码经 `LIVE_REASONS`/`AUTONOMY_BLOCKERS` 翻译。
+  6. **聊天超长拦截与失败还原**（`proto/web/index.html`）：`sendChat()` 前置校验 `> 16000` 字拒绝发送不丢长文；失败分支若用户未重输则还原输入框文本，且对 `invalid_chat_text` 诚实提示字数上限而非误导「请检查连接」。
+  7. **表单回车 `event.submitter` 空指针（浏览器二轮实测当场抓出）**（`proto/web/index.html`）：`createDelivery`、`createWork`、`companyAction` 判空兼容回车提交（`event.submitter === null`），消除 `Cannot set properties of null (setting 'disabled')`。
+  8. **`_stored_view` schema 对齐**（`proto/fleet/manager.py`）：未加载成员行补 `"muted": False`，与 `snapshot_of` 键集合一致。
+- **验证**：`tests/test_m52_budget_config.py`、`test_m61_autonomy.py`、`test_m25_fleet.py`、`test_web.py` 补齐真实对象与前端契约回归；重启干净库控制台在浏览器分三轮实测全部 8 项修复零报错并截图核对；第二轮独立 `adversarial-reviewer` 审 diff 零新增缺陷；全量回归 **1415 passed / 79 skipped / 0 failed**。
+
 ## M94 — Agent 创建文案、活动状态误标与舰队卡片清晰化（2026-12-02，主人实测指出即改）
 
 - **问题来源**：主人实测点「＋Agent」立刻发现两处体验/逻辑缺陷——① 创建按钮叫「保存草稿」、没有「保存/创建」按钮，让人误以为没建好、还要找发布入口；② 刚创建未聊过一句的新 Agent 卡片上同时出现「待启用」和红色高亮「交互中」，正面打架。

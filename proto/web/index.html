@@ -403,7 +403,7 @@
     <button onclick="toggleBudget()">关闭</button>
   </div>
   <div class="bp-note">每日 0 点自动重置到上限；充值=立即恢复今日全部上限并记审计。
-    <b>点击上限数字即可修改</b>（支持 8k / 16万 / 1.2M / 裸数字），立即生效并持久化；
+    <b>点击上限数字即可修改</b>（支持 0 / 8k / 16万 / 1.2M / 裸数字，设为 0 停止该池消耗），立即生效并持久化；
     也可在 proto.env 配 PROTO_BUDGET_*_TOKENS（重启生效）。</div>
 </div>
 
@@ -614,7 +614,7 @@
       <h3>内在状态 <span style="float:right" id="emo"></span></h3>
       <div id="desire-human" style="display:none"></div>
       <div id="params"></div>
-      <div class="empty" style="margin-top:6px">点击参数名 → 锁定/解锁（🔒=锁定 ❄=休眠 ! =缺口超阈值）</div>
+      <div class="empty tech" style="margin-top:6px">点击参数名 → 锁定/解锁（🔒=锁定 ❄=休眠 ! =缺口超阈值）</div>
     </div>
 
     <div data-cat="inner" class="card">
@@ -857,12 +857,16 @@ const PANEL = {
   left: { cat: localStorage.getItem("proto-panel-left") || "ov" },
   right: { cat: localStorage.getItem("proto-panel-right") || "work" },
 };
-function _sanitize(side) {   // 旧存值/伙伴视角归位到本栏合法类别
-  const valid = SIDE_CATS[side].map(c => c[0]);
-  const pal = document.body.classList.contains("pal");
-  if (!valid.includes(PANEL[side].cat)
-      || (pal && PANEL[side].cat === "tech"))
-    PANEL[side].cat = pal && side === "right" ? "work" : valid[0];
+function _catHidden(cat) {
+  if (cat === "tech" && document.body.classList.contains("pal")) return true;
+  if (document.body.classList.contains("fleet-empty") && cat !== "ov" && cat !== "delivery") return true;
+  return false;
+}
+function _sanitize(side) {   // 旧存值/伙伴视角/空舰队归位到本栏合法类别
+  const valid = SIDE_CATS[side].map(c => c[0]).filter(cat => !_catHidden(cat));
+  if (!valid.includes(PANEL[side].cat)) {
+    PANEL[side].cat = valid[0] || SIDE_CATS[side][0][0];
+  }
 }
 function cardsOf(cat) {
   // 卡片可能已在任一面板中（池只是定义处）——全文档找
@@ -873,7 +877,7 @@ function renderTabs() {
     const box = document.getElementById("tabs-" + side);
     box.innerHTML = "";
     for (const [id, label] of SIDE_CATS[side]) {
-      if (id === "tech" && document.body.classList.contains("pal")) continue;
+      if (_catHidden(id)) continue;
       const b = document.createElement("button");
       b.textContent = label;
       b.className = PANEL[side].cat === id ? "active" : "";
@@ -884,7 +888,7 @@ function renderTabs() {
 }
 function setPanelCat(side, cat) {
   if (!SIDE_CATS[side].some(c => c[0] === cat)) return;   // 只管本栏类别
-  if (cat === "tech" && document.body.classList.contains("pal")) return;
+  if (_catHidden(cat)) return;
   PANEL[side].cat = cat;
   localStorage.setItem(`proto-panel-${side}`, cat);
   distribute();
@@ -939,11 +943,16 @@ function showCat(cat) {                     // 徽标等直达：右栏切类并
   const el = document.getElementById("proposals");
   if (el) el.scrollIntoView({ behavior: "smooth" });
 }
-function catFallbackAfterViewSwitch() {     // 伙伴视角：工程类归位到工作
+function catFallbackAfterViewSwitch() {     // 伙伴视角/空舰队：归位到合法类别
   _sanitize("left"); _sanitize("right");
   distribute();
+  if (PANEL.right.cat === "delivery" && typeof SAFE === "function") SAFE("delivery", refreshDelivery)();
 }
 (function bootPanels() {
+  if (localStorage.getItem("proto-view") === "pal") {
+    document.body.classList.add("pal");
+    document.getElementById("view-btn").textContent = "⚙工程视角";
+  }
   _sanitize("left"); _sanitize("right");
   const main = document.querySelector("main");
   if (localStorage.getItem("proto-panel-left-hidden") === "1") main.classList.add("hide-left");
@@ -1195,8 +1204,11 @@ async function modelAction(action, message) {
     const state = await action();
     renderModels(state);
     document.getElementById("model-message").textContent = `${message}（目录版本 ${state.revision}）`;
-    try { await refreshState(); } catch (error) {
-      document.getElementById("model-message").textContent += "；顶栏刷新失败，请稍后刷新核对。";
+    const agentSel = document.getElementById("agent-select");
+    if (!agentSel || agentSel.value) {
+      try { await refreshState(); } catch (error) {
+        document.getElementById("model-message").textContent += "；顶栏刷新失败，请稍后刷新核对。";
+      }
     }
   } catch (error) {
     document.getElementById("model-message").textContent = `操作未确认，请刷新目录核对后重试：${error.message}`;
@@ -1296,6 +1308,10 @@ async function sendChat() {
   const btn = document.querySelector("#composer button.primary");
   const agentId = document.getElementById("agent-select").value;
   const text = input.value.trim(); if (!text || !agentId || btn.disabled) return;
+  if (text.length > 16000) {
+    addMsg("消息过长（最多 16000 字），请精简或分段发送。", "system");
+    return;
+  }
   input.value = "";
   addMsg(text, "owner");
   btn.disabled = true; btn.textContent = "思考中…";
@@ -1304,10 +1320,13 @@ async function sendChat() {
     addMsg(data.reply, "agent");
     if (!data.read_only) refreshInboxOnce();
   } catch (error) {
+    if (!input.value) input.value = text;
     if (error.message === "chat_in_progress") {
       addMsg("上一轮对话还没结束，这条没有执行。后台任务不影响发送。", "system");
     } else if (error.message === "agent_busy" || error.message.startsWith("agent_busy：")) {
       addMsg("这条消息没有执行。可先查看「后台 · 实时活动」。", "system");
+    } else if (error.message === "invalid_chat_text") {
+      addMsg("消息为空或超过 16000 字上限，未能发送。", "system");
     } else if (error.message !== "unauthorized") {
       addMsg("未收到聊天回复。请检查控制台连接，或稍后再试。", "system");
     }
@@ -1329,9 +1348,6 @@ function toggleView() {
   localStorage.setItem("proto-view", pal ? "pal" : "tech");
   document.getElementById("view-btn").textContent = pal ? "⚙工程视角" : "🤝伙伴视角";
   if (typeof catFallbackAfterViewSwitch === "function") catFallbackAfterViewSwitch();
-}
-if (localStorage.getItem("proto-view") === "pal") {
-  document.body.classList.add("pal");
 }
 
 /* ---- 驱力人话化（设计原则③：不向用户暴露数值仪表） ---- */
@@ -1391,7 +1407,7 @@ async function refillBudget() {
 function renderBudgetPanel(b) {
   lastBudgets = b;
   const box = document.getElementById("bp-rows");
-  if (!box) return;
+  if (!box || box.querySelector("input")) return;   // 正在行内编辑上限时，避免 8 秒轮询摧毁输入框
   const NAMES = {global: "全局（总闸）", owner_tasks: "主人任务", self_initiated: "自主行动"};
   let html = "";
   for (const [key, label] of Object.entries(NAMES)) {
@@ -1399,9 +1415,11 @@ function renderBudgetPanel(b) {
     const cap = p.cap_tokens || 0, cur = p.tokens || 0;
     const pct = cap > 0 ? Math.max(0, Math.min(100, cur / cap * 100)) : 0;
     const low = pct < 15 ? " low" : "";
-    const calls = key === "global" && p.cap_calls
-      ? `<div class="lbl"><span>调用次数</span><span><b>${Math.round(p.calls || 0)}</b> / ${Math.round(p.cap_calls)}</span></div>` : "";
-    const capAttrs = `class="bp-cap" title="点击修改上限（支持 8k / 16万 / 1.2M / 数字）" data-pool="${key}" data-cap="${Math.round(cap)}"`;
+    const callsCap = p.cap_calls;
+    const callsAttrs = `class="bp-cap" title="点击修改调用次数上限（支持 0 / 8k / 16万 / 数字）" data-field="global_calls" data-cap="${Math.round(callsCap || 0)}"`;
+    const calls = key === "global" && callsCap != null
+      ? `<div class="lbl"><span>调用次数</span><span><b>${Math.round(p.calls || 0)}</b> / <span ${callsAttrs}>${Math.round(callsCap)}</span></span></div>` : "";
+    const capAttrs = `class="bp-cap" title="点击修改上限（支持 0 / 8k / 16万 / 1.2M / 数字）" data-field="${key}_tokens" data-cap="${Math.round(cap)}"`;
     html += `<div class="bp-row"><div class="lbl"><span>${label}</span><span><b>${Math.round(cur)}</b> / <span ${capAttrs}>${Math.round(cap)}</span></span></div>` +
       `<div class="bar"><div class="fill${low}" style="width:${pct}%"></div></div>${calls}</div>`;
   }
@@ -1409,28 +1427,39 @@ function renderBudgetPanel(b) {
   box.querySelectorAll(".bp-cap").forEach(el => {
     el.onclick = (e) => {
       e.stopPropagation();
-      const pool = el.dataset.pool;
+      const field = el.dataset.field;
       const input = document.createElement("input");
       input.value = el.dataset.cap;
-      input.placeholder = "8k / 16万 / 200000";
+      input.placeholder = "0 / 8k / 16万 / 200000";
       el.replaceWith(input);
       input.focus(); input.select();
+      let done = false;
+      const restore = () => {
+        if (done) return;
+        done = true;
+        input.remove();
+        renderBudgetPanel(lastBudgets);
+      };
       const commit = async () => {
+        if (done) return;
+        done = true;
         const v = input.value.trim();
-        if (!v || v === el.dataset.cap) { renderBudgetPanel(lastBudgets); return; }
+        if (!v || v === el.dataset.cap) { input.remove(); renderBudgetPanel(lastBudgets); return; }
         try {
-          await api("POST", "/api/budget/caps", {[`${pool}_tokens`]: v});
+          await api("POST", "/api/budget/caps", {[field]: v});
+          input.remove();
           await refreshState();
           renderBudgetPanel(lastBudgets);
         } catch (err) {
           addMsg(`上限修改失败：${err && err.message ? err.message : err}`, "system");
+          input.remove();
           renderBudgetPanel(lastBudgets);
         }
       };
       input.onblur = commit;
       input.onkeydown = ev => {
         if (ev.key === "Enter") input.blur();
-        if (ev.key === "Escape") { input.onblur = null; renderBudgetPanel(lastBudgets); }
+        if (ev.key === "Escape") { input.onblur = null; restore(); }
       };
     };
   });
@@ -1613,7 +1642,7 @@ function resetLiveWork(selected, message = selected ? "同步中…" : "舰队�
   for (const id of ["live-events", "activity-goals", "activity-files", "activity-inventory-status"]) {
     document.getElementById(id).replaceChildren();
   }
-  document.getElementById("chain-head").textContent = "同步中…";
+  document.getElementById("chain-head").textContent = selected ? "同步中…" : "舰队暂无 Agent。";
   document.getElementById("chain-actions").replaceChildren();
   document.getElementById("chain-steps").replaceChildren();
 }
@@ -1820,7 +1849,7 @@ function renderParam(box, p, cat) {
     (p.threshold !== undefined && p.value >= p.threshold ? '<span class="badge hot">!超阈值</span>' : "");
   div.innerHTML = `
     <div class="row">
-      <span class="name" title="点击锁定/解锁">${p.name}${badges}
+      <span class="name" title="点击锁定/解锁" onclick="onParamNameClick(event, '${cat}.${p.name}', ${p.owner_locked})">${p.name}${badges}
         <span class="actions">
           <button onclick="toggleLock('${cat}.${p.name}', ${p.owner_locked})">${p.owner_locked ? "解锁" : "锁定"}</button>
           <button onclick="override('${cat}.${p.name}', ${lo})">↓</button>
@@ -1846,6 +1875,9 @@ async function slideParam(param, value) {
   const r = await api("POST", "/api/override", { param, value: parseFloat(value) });
   addMsg(`主人调参 ${r.param} → ${r.value}${r.clamped ? "（截断到边界）" : ""}`, "system");
   refreshState();
+}
+function onParamNameClick(event, param, locked) {
+  if (!event.target.closest(".actions")) toggleLock(param, locked);
 }
 async function toggleLock(param, locked) {
   await api("POST", "/api/lock", { param, on: !locked });
@@ -1966,7 +1998,9 @@ async function refreshFleet() {
   }
   if (!r.agents.length) sel.appendChild(new Option("暂无 Agent", ""));
   sel.disabled = !sel.value;
+  const wasEmpty = document.body.classList.contains("fleet-empty");
   document.body.classList.toggle("fleet-empty", !sel.value);
+  if (wasEmpty !== !sel.value && typeof catFallbackAfterViewSwitch === "function") catFallbackAfterViewSwitch();
   document.getElementById("agent-identity-btn").disabled = !sel.value;
   if (!sel.value) document.getElementById("model").textContent = "模型接入";
   if (!sel.value || sel.value !== previous) {
@@ -2110,20 +2144,7 @@ function toggleActivity(id) {
   const card = el.closest("[data-events]");
   let events = [];
   try { events = JSON.parse(card.dataset.events || "[]"); } catch (e) {}
-  const EVT = {web_fetch:"🔍 学习", morning_brief:"🌅 晨间简报", goal_pushed:"🎯 生成目标",
-    reflection_write:"💭 反思", prediction_error:"⚠️ 预测落空→调查", modulation:"📈 被反馈塑造",
-    internalize:"✅ 规矩内化", de_internalize:"↩️ 规矩降级", task_success:"🎉 任务成功",
-    approval:"👍 获批准", denial:"👎 被拒绝", force_act:"⚡ 主人指令行动",
-    evolution_merge:"🧬 自我进化", verification_failed:"🔍 验证未过", persona_defaults:"🎭 人设生效",
-    taste_refined:"🎨 审美校准", owner_override:"👑 主人操作", mute_on:"⏸ 暂停", mute_off:"▶ 恢复",
-    anchor_init:"🔧 初始化", memory_forget:"🗑️ 遗忘指令", rule_edit:"✏️ 规矩修改",
-    rule_delete:"🗑️ 规矩删除", goal_drop:"❌ 目标废止", blackboard:"💬 黑板协作",
-    llm_breaker_trip:"🔌 LLM熔断", budget_trip:"💰 预算熔断", rollback:"⏪ 回滚",
-    method_invent:"💡 发明方法", method_used:"🧰 用了方法",
-    owner_timeout_auto:"🟢 超时自主裁决", owner_timeout_keep:"⏳ 等主人",
-    internal_urge:"🔥 内在张力越阈", idle_wait:"💤 评估后先不动",
-    identity_drift:"🌿 性格微漂",
-    deep_review:"🌙 深度回顾", promote:"📤 晋升", taste_judge_failed:"❓ 评判失败"};
+  const EVT = window.__EVT || {};
   el.innerHTML = events.length
     ? events.slice().reverse().map(e => {
         const label = EVT[e.event_type] || e.event_type;
@@ -2538,6 +2559,20 @@ async function toggleMute() {
 }
 let pausedTaskId = null;
 let trackedTaskRunId = null;
+const TASK_STATUS_LABELS = {
+  queued: "排队中", running: "执行中", paused: "待批准", cancelled: "已取消",
+  failed: "执行失败", completed: "已完成", succeeded: "已完成", blocked: "已受阻",
+  verified: "验收通过", failed_verification: "验收未过", no_plan: "无法规划",
+};
+function taskErrorText(error) {
+  const code = String(error?.message || error || "");
+  return {
+    invalid_task_text: "任务内容为空或过长，未能提交。",
+    agent_busy: "当前 Agent 正在忙碌，请稍后再试。",
+    no_such_agent: "当前 Agent 不存在或已归档。",
+    no_such_task: "对应任务已结束或不存在。",
+  }[code] || LIVE_REASONS[code] || AUTONOMY_BLOCKERS[code] || code;
+}
 function renderTaskResult(result) {
   const planReview = document.getElementById("task-plan-review");
   planReview.hidden = true;
@@ -2545,11 +2580,16 @@ function renderTaskResult(result) {
   const verdict = result.verified === true ? "✓独立验证通过（做对了）"
     : result.verified === false ? "✗验证未过：缺少 " + (result.missing || []).join("；")
     : "（未验证：无验收定义或离线）";
+  const statusLabel = TASK_STATUS_LABELS[result.status] || result.status || "状态更新";
+  const rawReason = result.reason || result.summary || "";
+  const reasonText = LIVE_REASONS[rawReason] || AUTONOMY_BLOCKERS[rawReason] || rawReason;
+  const stepNote = !reasonText && Array.isArray(result.step_results) && result.step_results.length
+    ? `共执行 ${result.step_results.length} 步` : "";
   const detail =
-    result.status === "no_plan" ? result.reason
-    : result.status === "verified" ? `${verdict} — ${result.summary || ""}`
+    result.status === "no_plan" ? (reasonText || "无法规划步骤")
+    : result.status === "verified" ? `${verdict}${reasonText ? " — " + reasonText : ""}`
     : result.status === "failed_verification" ? verdict + "（教训已记录，目标未完成）"
-    : `${result.status}: ${result.reason || result.summary || JSON.stringify(result.step_results || result.proposal_id || [])} ${result.verified === undefined ? "" : verdict}`;
+    : `${statusLabel}${reasonText || stepNote ? "：" + (reasonText || stepNote) : ""}${result.verified === undefined ? "" : " " + verdict}`;
   const evidence = result.output_evidence || [];
   document.getElementById("task-result").textContent = detail + (evidence.length
     ? ` · 文件证据 ${evidence.filter(item => item.passed).length}/${evidence.length}` : "");
@@ -2572,6 +2612,8 @@ async function runTask(button) {
     addMsg(`〔任务〕${text}`, "owner");
     renderTaskResult({status: "queued", reason: `已入队 #${response.run.slice(0, 8)}`});
     await refreshTrackedTask();
+  } catch (error) {
+    renderTaskResult({status: "任务提交失败", reason: taskErrorText(error)});
   } finally { button.disabled = false; }
 }
 async function submitTaskPlan(event) {
@@ -2594,18 +2636,22 @@ async function submitTaskPlan(event) {
     renderTaskResult({status: "计划已入队", reason: "尚未执行任务。"});
     await refreshTrackedTask();
   } catch (error) {
-    renderTaskResult({status: "计划请求失败", reason: error.message});
+    renderTaskResult({status: "计划请求失败", reason: taskErrorText(error)});
   } finally { button.disabled = false; }
 }
 async function resumeTask(approved) {
   if (!pausedTaskId) return;
-  const response = await api("POST", `/api/task/${pausedTaskId}/resume`, {approved, async: true});
-  if (response.run) {
-    trackedTaskRunId = response.run;
-    renderTaskResult({status: "queued", reason: "续批已入队"});
-    await refreshTrackedTask();
-  } else {
-    renderTaskResult(response);
+  try {
+    const response = await api("POST", `/api/task/${pausedTaskId}/resume`, {approved, async: true});
+    if (response.run) {
+      trackedTaskRunId = response.run;
+      renderTaskResult({status: "queued", reason: "续批已入队"});
+      await refreshTrackedTask();
+    } else {
+      renderTaskResult(response);
+    }
+  } catch (error) {
+    renderTaskResult({status: "续批提交失败", reason: taskErrorText(error)});
   }
 }
 async function addRule() {
@@ -2722,9 +2768,17 @@ async function decide(id, action, btn) {
   const attempt = async () => {
     const r = await api("POST", `/api/proposals/${id}/${action}`, {});
     if (action === "accept" && r.session_id) renderTaskResult(r);
-    addMsg(action === "accept"
-      ? `审批结果：${r.status}${r.reason ? " — " + (AUTONOMY_BLOCKERS[r.reason] || r.reason) : ""}`
-      : `已拒绝，触发阈值上调至 ${r.threshold}（阻尼生效）`, "system");
+    if (action === "accept") {
+      const statusText = r.status === "queued"
+        ? "已入队续跑（可在「舰队额度与运行」查看进度）"
+        : (TASK_STATUS_LABELS[r.status] || r.status || "已提交");
+      const reasonText = r.reason ? " — " + (LIVE_REASONS[r.reason] || AUTONOMY_BLOCKERS[r.reason] || r.reason) : "";
+      addMsg(`审批结果：${statusText}${reasonText}`, "system");
+    } else {
+      addMsg(r.threshold != null
+        ? `已拒绝，触发阈值上调至 ${r.threshold}（阻尼生效）`
+        : "已拒绝，对应任务已取消。", "system");
+    }
     refreshProposals();
     refreshState();
   };
@@ -2745,6 +2799,32 @@ async function decide(id, action, btn) {
   }
 }
 
+const AUDIT_EVT = {
+  web_fetch: "🔍 学习", morning_brief: "🌅 晨间简报", goal_pushed: "🎯 生成目标",
+  goal_forge_created: "🎯 自主立项", reflection_write: "💭 反思",
+  prediction_error: "⚠️ 预测落空→调查", modulation: "📈 被反馈塑造",
+  internalize: "✅ 规矩内化", de_internalize: "↩️ 规矩降级",
+  task_success: "🎉 任务成功", task_failed: "❌ 任务失败", tool_exec: "🛠 工具执行",
+  proposal: "📩 提交审批", approval: "👍 获批准", denial: "👎 被拒绝", veto: "⛔ 规则否决",
+  force_act: "⚡ 主人指令行动", evolution_merge: "🧬 自我进化",
+  verification_failed: "🔍 验证未过", persona_defaults: "🎭 人设生效",
+  persona_defaults_pending: "🎭 人设待推荐", taste_refined: "🎨 审美校准",
+  owner_override: "👑 主人操作", mute_on: "⏸ 静音", mute_off: "▶ 解除静音",
+  anchor_init: "🔧 锚定初始化", key_rotate: "🔑 密钥轮换", chain_repair: "🩹 审计链修复",
+  memory_forget: "🗑️ 遗忘指令", rule_add: "📜 新增规矩", rule_edit: "✏️ 规矩修改",
+  rule_delete: "🗑️ 规矩删除", goal_drop: "❌ 目标废止",
+  goal_delivery_hold: "⏸ 交付挂起", goal_delivery_auto_retry: "🔄 交付自动重试",
+  blackboard: "💬 黑板协作", llm_breaker_trip: "🔌 模型熔断",
+  model_rate_limited: "⏳ 模型限流", model_quota_exhausted: "🚫 模型额度用尽",
+  budget_trip: "💰 预算熔断", budget_floor_wait: "💰 等待预算余量", rollback: "⏪ 回滚",
+  dormant_freeze: "❄ 参数休眠", dormant_unfreeze: "🌱 参数唤醒",
+  saturation_alert: "⚠️ 饱和预警", method_invent: "💡 发明方法", method_used: "🧰 使用方法",
+  owner_timeout_auto: "🟢 超时自主裁决", owner_timeout_keep: "⏳ 等主人审批",
+  internal_urge: "🔥 内在张力越阈", idle_wait: "💤 评估后先不动",
+  identity_drift: "🌿 性格微漂", deep_review: "🌙 深度回顾",
+  promote: "📤 晋升", promotion: "📤 晋升", taste_judge_failed: "❓ 评判失败",
+};
+window.__EVT = AUDIT_EVT;
 const EVT_CLASS = {   // 语义色（设计规范：内部琥珀/行动绿/wait灰/人工紫/告警红/反思紫蓝）
   internal_urge: "ev-inner", idle_wait: "ev-wait", identity_drift: "ev-think",
   modulation: "ev-inner", owner_override: "ev-human", rule_add: "ev-human",
@@ -3048,12 +3128,12 @@ function companyError(error) {
 async function companyAction(button, action) {
   if (companyPending) return;
   companyPending = true;
-  const disabled = button.disabled;
-  button.disabled = true;
+  const disabled = button ? button.disabled : false;
+  if (button) button.disabled = true;
   companyStatus("");
   try { await action(); }
   catch (error) { companyStatus(`操作失败：${companyError(error)}`); }
-  finally { companyPending = false; button.disabled = disabled; }
+  finally { companyPending = false; if (button) button.disabled = disabled; }
 }
 async function companyAfterWrite(message, reload) {
   companyStatus(message);
@@ -3315,16 +3395,49 @@ async function selectDelivery(projectId) {
   document.getElementById("work-requires").replaceChildren();
   await refreshDelivery();
 }
+function deliveryError(error) {
+  const code = String(error?.message || error || "");
+  return {
+    invalid_name: "项目名称无效（需 1–80 字）。",
+    invalid_description: "项目描述无效或过长。",
+    invalid_title: "交付项标题无效。",
+    invalid_brief: "交付说明无效或过长。",
+    invalid_outputs: "产物清单格式无效（至少需 1 条有效规则）。",
+    invalid_output_contract: "产物验收规则不合法，请检查 path/rule/expected 字段。",
+    invalid_artifact_path: "产物路径不合法（必须为工作区内的相对路径，不能越界）。",
+    artifact_path_conflict: "产物路径重复，请去重后再提交。",
+    invalid_work_contract: "交付契约缺少必填字段，请核对表单。",
+    invalid_dependencies: "前置依赖无效或存在循环引用。",
+    reviewer_must_be_independent: "评审 Agent 不能与生产 Agent 为同一人，请选择其他成员或「自动硬验收」。",
+    no_such_assignee_goal: "指定的目标 ID 不存在，请核对生产 Agent 的目标树。",
+    no_such_project: "该项目不存在，请刷新列表。",
+    no_such_work_item: "该交付项不存在，请刷新列表。",
+    no_such_project_agent: "所选 Agent 已归档或不存在。",
+    project_work_limit: "该项目交付项数量已达上限。",
+    stale_work_revision: "该交付项刚刚已变更，请刷新后再操作。",
+    project_agent_unavailable: "生产 Agent 当前不可用，请检查其状态。",
+    work_transition_not_allowed: "当前状态下不允许执行此操作。",
+    idempotency_conflict: "重复提交冲突，请刷新核对结果。",
+    agent_busy: "Agent 正在忙碌，请稍后再试。",
+  }[code] || LIVE_REASONS[code] || AUTONOMY_BLOCKERS[code] || code;
+}
 async function refreshDelivery() {
   if (PANEL.right.cat !== "delivery") return;
   const {projects} = await api("GET", "/api/projects");
   const picker = document.getElementById("delivery-select");
   if (!projects.some(project => project.id === chosenProject)) chosenProject = projects[0]?.id || "";
-  selectOptions(picker, projects.map(project => [project.id, `${project.name} (${project.verified}/${project.work_count})`]),
-    [chosenProject]);
+  if (projects.length) {
+    selectOptions(picker, projects.map(project => [project.id, `${project.name} (${project.verified}/${project.work_count})`]),
+      [chosenProject]);
+    picker.disabled = false;
+  } else {
+    selectOptions(picker, [["", "暂无项目"]], [""]);
+    picker.disabled = true;
+  }
   document.getElementById("work-create").hidden = !chosenProject;
   const projectId = chosenProject;
   if (!projectId) {
+    document.getElementById("delivery-description").textContent = "";
     document.getElementById("delivery-work").textContent = "请先创建项目。";
     return;
   }
@@ -3344,7 +3457,8 @@ async function refreshDelivery() {
   for (const item of project.work) {
     const status = RUN_STATES[item.state] || item.state;
     const team = [agentLabel(item.assignee), item.reviewer ? agentLabel(item.reviewer) : "自动硬验收"].join(" → ");
-    const waiting = item.blocked_reason || item.reason;
+    const waitingRaw = item.blocked_reason || item.reason;
+    const waiting = waitingRaw ? (LIVE_REASONS[waitingRaw] || AUTONOMY_BLOCKERS[waitingRaw] || waitingRaw) : "";
     const dependency = item.depends_on.map(id => names.get(id) || id).join("、");
     const {row, actions} = coordinationRow(item.title, `${status} · ${team}${dependency ? "｜前置：" + dependency : ""}${waiting ? "｜" + waiting : ""}`);
     coordinationAction(actions, "契约", () => showCoordinationDetail("交付契约", JSON.stringify(item, null, 2)));
@@ -3365,33 +3479,49 @@ async function refreshDelivery() {
 async function createDelivery(event) {
   event.preventDefault();
   const form = event.currentTarget, fields = new FormData(form);
-  event.submitter.disabled = true;
+  const errBox = document.getElementById("delivery-err");
+  const submitBtn = event.submitter || form.querySelector('button[type="submit"], button:not([type])');
+  errBox.textContent = "";
+  if (submitBtn) submitBtn.disabled = true;
   try {
     const project = await api("POST", "/api/projects", Object.fromEntries(fields), newRequestKey());
     form.reset();
     await selectDelivery(project.id);
-  } finally { event.submitter.disabled = false; }
+  } catch (error) {
+    errBox.textContent = "创建项目失败：" + deliveryError(error);
+  } finally { if (submitBtn) submitBtn.disabled = false; }
 }
 async function createWork(event) {
   event.preventDefault();
   const form = event.currentTarget, fields = new FormData(form);
   if (!chosenProject) return;
+  const errBox = document.getElementById("delivery-err");
+  const submitBtn = event.submitter || form.querySelector('button[type="submit"], button:not([type])');
+  errBox.textContent = "";
   let outputs;
   try { outputs = JSON.parse(fields.get("outputs")); }
-  catch (_) { throw new Error("产物清单不是有效 JSON"); }
+  catch (_) { errBox.textContent = "指派失败：产物清单不是有效 JSON，请检查格式。"; return; }
   const spec = {title: fields.get("title"), brief: fields.get("brief"), assignee: fields.get("assignee"),
     reviewer: fields.get("reviewer") || null, goal_ref: fields.get("goal_ref") || null,
     depends_on: fields.getAll("requires"), outputs};
-  event.submitter.disabled = true;
+  if (submitBtn) submitBtn.disabled = true;
   try {
     await api("POST", `/api/projects/${chosenProject}/work`, spec, newRequestKey());
     form.reset();
     await refreshDelivery();
-  } finally { event.submitter.disabled = false; }
+  } catch (error) {
+    errBox.textContent = "指派失败：" + deliveryError(error);
+  } finally { if (submitBtn) submitBtn.disabled = false; }
 }
 async function changeWork(projectId, item, action) {
-  await api("POST", `/api/projects/${projectId}/work/${item.id}/${action}`, {revision: item.revision});
-  await refreshDelivery();
+  const errBox = document.getElementById("delivery-err");
+  errBox.textContent = "";
+  try {
+    await api("POST", `/api/projects/${projectId}/work/${item.id}/${action}`, {revision: item.revision});
+    await refreshDelivery();
+  } catch (error) {
+    errBox.textContent = "操作失败：" + deliveryError(error);
+  }
 }
 async function openArtifact(projectId, workId, version) {
   const artifact = await api("GET", `/api/projects/${projectId}/work/${workId}/artifacts/${version}`);
@@ -3415,7 +3545,7 @@ async function loop() {
     const tasteRead = SAFE("taste", refreshTaste)();
     await SAFE("inbox", async () => {
       const inbox = await api("GET", "/api/inbox");
-      for (const m of inbox.messages) addMsg(m, "agent");
+      for (const m of inbox.messages) addMsg(m, String(m).startsWith("行动未成：") ? "system" : "agent");
     })();
     await SAFE("chat-history", () => loadChatHistory(document.getElementById("agent-select").value))();
     for (const [name, fn] of [["state", refreshState], ["proposals", refreshProposals],

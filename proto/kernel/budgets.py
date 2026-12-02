@@ -26,16 +26,16 @@ def _amount_parts(text) -> tuple[str, int]:
 
 
 def parse_amount(text) -> Optional[float]:
-    """数值+单位解析（M52）：'8k'→8000、'16万'→160000、'1.2M'→1200000、
-    '200000'→200000。非法/负数返回 None。"""
-    if text is None:
+    """数值+单位解析（M52）：'0'→0、'8k'→8000、'16万'→160000、'1.2M'→1200000、
+    '200000'→200000。非法/负数/布尔返回 None。"""
+    if text is None or isinstance(text, bool):
         return None
     number, power = _amount_parts(text)
     try:
         value = float(number) * 10**power
     except ValueError:
         return None
-    return value if math.isfinite(value) and value > 0 else None
+    return value if math.isfinite(value) and value >= 0 else None
 
 
 def parse_count(text, *, maximum: int) -> Optional[int]:

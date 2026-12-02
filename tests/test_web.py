@@ -493,3 +493,32 @@ class TestM10Endpoints:
         assert status == 200
         assert data["notes"] and "github.com/x/y" in data["notes"][0]["preview"]
         assert data["notes"][0]["mtime"] > 0
+
+
+def test_console_m95_ui_interaction_and_error_contracts():
+    """M95 交叉检查回归：伙伴视角启动顺序、参数名点击、额度编辑保活、审计中文化、空舰队与交付错误路径。"""
+    html = web_server.INDEX_PATH.read_text(encoding="utf-8")
+    # 1. 伙伴视角在 bootPanels 分发前恢复并同步按钮文案；参数提示在伙伴视角隐藏
+    boot = html.split("(function bootPanels()", 1)[1].split("})();", 1)[0]
+    assert 'localStorage.getItem("proto-view") === "pal"' in boot
+    assert boot.index('classList.add("pal")') < boot.index("_sanitize(")
+    assert 'class="empty tech"' in html
+    # 2. 参数名点击绑定 toggleLock；额度面板有编辑态保活与 global_calls 可改
+    assert 'onclick="onParamNameClick(' in html
+    assert 'function onParamNameClick(' in html
+    assert 'box.querySelector("input")' in html
+    assert 'data-field="global_calls"' in html
+    # 3. 审计链中文化（window.__EVT 已定义）
+    assert "window.__EVT = AUDIT_EVT;" in html
+    # 4. 空舰队态：执行链不卡“同步中…”，模型操作不强刷 /api/state
+    assert 'selected ? "同步中…" : "舰队暂无 Agent。"' in html
+    assert "if (!agentSel || agentSel.value)" in html
+    # 5. 交付与验收空态占位与局部错误映射；审批拒绝防 undefined；聊天超长拦截与还原；表单回车 submitter 判空
+    assert '["", "暂无项目"]' in html
+    assert "function deliveryError(" in html
+    assert "r.threshold != null" in html
+    assert "text.length > 16000" in html
+    assert "if (!input.value) input.value = text;" in html
+    assert "event.submitter || form.querySelector(" in html
+    assert "if (button) button.disabled = true;" in html
+

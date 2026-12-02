@@ -469,7 +469,8 @@ class AgentManager:
         initial = AutonomyPolicy() if AgentProfile.from_doc(profile) is not None else None
         policy, _ = load_policy(store, initial)
         result = {"autonomy": dict(policy.to_dict(), blocked_reason=policy.blocker(paused=info.get("paused"))),
-                  "persona": profile.get("text", "") if isinstance(profile, dict) else ""}
+                  "persona": profile.get("text", "") if isinstance(profile, dict) else "",
+                  "muted": False}
         if info.get("paused"):
             result["activity"] = {"status": "已暂停", "detail": "暂停中（心跳停止，记忆/目标保留）"}
         else:

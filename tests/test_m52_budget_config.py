@@ -45,6 +45,8 @@ def call(srv, method, path, body=None):
 
 class TestParseAmount:
     def test_units(self):
+        assert parse_amount("0") == 0
+        assert parse_amount("0k") == 0
         assert parse_amount("8k") == 8000
         assert parse_amount("16万") == 160000
         assert parse_amount("1.2M") == 1200000
@@ -57,6 +59,7 @@ class TestParseAmount:
         assert parse_amount("") is None
         assert parse_amount("-5k") is None
         assert parse_amount(None) is None
+        assert parse_amount(True) is None
 
 
 @pytest.mark.parametrize(("text", "expected"), [
@@ -142,9 +145,20 @@ class TestConsoleApi:
             server.manager.ops_lock(server.manager.current_id()).release()
 
     def test_invalid_amount_rejected(self, server):
-        with pytest.raises(Exception):
+        with pytest.raises(urllib.error.HTTPError) as err:
             call(server, "POST", "/api/budget/caps",
                  {"self_initiated_tokens": "abc"})
+        body = json.loads(err.value.read().decode("utf-8"))
+        assert body["error"] == "bad_amount"
+        assert "self_initiated_tokens=" not in body["hint"]
+
+    def test_caps_endpoint_accepts_zero_for_tokens_and_calls(self, server):
+        r = call(server, "POST", "/api/budget/caps",
+                 {"self_initiated_tokens": "0", "global_calls": "0"})
+        assert r["caps"]["self_initiated"]["tokens"] == 0
+        assert r["caps"]["global"]["calls"] == 0
+        assert r["remaining"]["self_initiated"]["tokens"] == 0
+        assert r["remaining"]["global"]["calls"] == 0
 
     @pytest.mark.parametrize("invalid", [{"global_tokens": "abc"},
                                         {"ghost_tokens": "1k"}])

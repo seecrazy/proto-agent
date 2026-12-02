@@ -85,6 +85,7 @@ def test_freshly_created_agent_is_standby_cached_and_stored(tmp_path):
     stored_row = next(r for r in fresh.list() if r["id"] == info["id"])
     assert stored_row["autonomy"]["blocked_reason"] == "not_enabled"
     assert stored_row["activity"]["status"] == "待命"
+    assert stored_row["muted"] is False
 
 
 def test_default_persona_richer():
