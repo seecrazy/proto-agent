@@ -1,3 +1,8 @@
 # 统一 LF：仓库内解析（技能 frontmatter、逐字 edit_file、文本对比）
 # 对行尾敏感；Windows 检出为 CRLF 会让运行时与测试全链路失败。
 * text=auto eol=lf
+# 例外：Windows 原生脚本按 CRLF 检出——cmd 对 LF 批处理的标签/跳转行为不可靠，
+# .ps1 统一 CRLF 与 .bat 一致（BOM 是内容字节，git 规范化不影响）。
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
