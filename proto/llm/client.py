@@ -198,13 +198,15 @@ class OpenAICompatClient(_HttpClient):
     _path = "/chat/completions"
 
     def __init__(self, base_url: str, api_key: str = "", model: str = "gpt-4o-mini",
-                 timeout_s: int = 60, temperature: float = 0.3, *, execution_mode="auto"):
+                 timeout_s: int = 60, temperature: float = 0.3, *, execution_mode="auto",
+                 max_tokens: Optional[int] = None):
         self._base = base_url.rstrip("/")
         self._key = api_key
         self._model = model
         self._timeout = timeout_s
         self._temperature = temperature
         self._execution_mode = execution_mode
+        self._max_tokens = max_tokens
 
     @classmethod
     def from_env(cls) -> Optional["OpenAICompatClient"]:
@@ -222,7 +224,7 @@ class OpenAICompatClient(_HttpClient):
         return pressure_key(self._base, self._key)
 
     def _payload(self, system, user):
-        return {
+        body = {
             "model": self._model,
             "temperature": self._temperature,
             "messages": [
@@ -230,6 +232,9 @@ class OpenAICompatClient(_HttpClient):
                 {"role": "user", "content": user},
             ],
         }
+        if self._max_tokens is not None:
+            body["max_tokens"] = self._max_tokens
+        return body
 
     def _credentials(self):
         return {"Authorization": f"Bearer {self._key}"} if self._key else {}
@@ -243,8 +248,10 @@ class OpenAICompatClient(_HttpClient):
                 body = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             raise _http_failure(exc) from exc
-        except (urllib.error.URLError, ValueError, KeyError, *NETWORK_TIMEOUTS) as exc:
+        except (urllib.error.URLError, HTTPException, OSError, ValueError, KeyError, *NETWORK_TIMEOUTS) as exc:
             raise LLMError(f"LLM 调用失败: {exc}") from exc
+        if not isinstance(body, dict):
+            raise LLMError("LLM 响应格式异常: 期望 JSON 对象")
         usage = body.get("usage") or {}
         self.last_usage = {
             "input_tokens": usage.get("prompt_tokens") or 0,
@@ -303,8 +310,10 @@ class AnthropicCompatClient(_HttpClient):
                 body = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             raise _http_failure(exc) from exc
-        except (urllib.error.URLError, ValueError, *NETWORK_TIMEOUTS) as exc:
+        except (urllib.error.URLError, HTTPException, OSError, ValueError, *NETWORK_TIMEOUTS) as exc:
             raise LLMError(f"LLM 调用失败: {exc}") from exc
+        if not isinstance(body, dict):
+            raise LLMError("LLM 响应格式异常: 期望 JSON 对象")
         usage = body.get("usage") or {}
         self.last_usage = {
             "input_tokens": usage.get("input_tokens") or 0,
@@ -325,11 +334,33 @@ class AnthropicCompatClient(_HttpClient):
 # 主模型跑对话；快模型（fast）跑高频低风险调用：事实抽取/反思/学习摘要/规划
 PRESETS = {
     "zhipu-coding": ("anthropic", "https://open.bigmodel.cn/api/anthropic", "glm-5.3"),
+    "zhipu-coding-openai": ("openai", "https://open.bigmodel.cn/api/coding/paas/v4", "glm-5.3"),
     "zhipu": ("openai", "https://open.bigmodel.cn/api/paas/v4", "glm-5.3"),
     "openai": ("openai", "https://api.openai.com/v1", "gpt-4o-mini"),
     "deepseek": ("openai", "https://api.deepseek.com/v1", "deepseek-chat"),
     "ollama": ("openai", "http://localhost:11434/v1", "qwen3"),
 }
+
+_PRESET_META = (
+    ("zhipu-coding", "智谱 Coding Plan（Anthropic 协议，推荐）", "glm-5.3-flash"),
+    ("zhipu-coding-openai", "智谱 Coding Plan（OpenAI 协议）", "glm-5.3-flash"),
+    ("zhipu", "智谱按量 PaaS（OpenAI 协议）", "glm-5.3-flash"),
+    ("openai", "OpenAI（官方 API）", "gpt-4o-mini"),
+    ("deepseek", "DeepSeek", "deepseek-chat"),
+    ("ollama", "Ollama（本地）", "qwen3"),
+)
+
+
+def provider_presets() -> list[dict]:
+    """供 Web/CLI 共享的供应商快捷预设列表（单一真值源来自 PRESETS）。"""
+    rows = []
+    for preset_id, label, fast_model in _PRESET_META:
+        api_style, base_url, model = PRESETS[preset_id]
+        rows.append({
+            "id": preset_id, "label": label, "api_style": api_style,
+            "base_url": base_url, "model": model, "fast_model": fast_model,
+        })
+    return rows
 
 
 def create_llm_stack() -> Optional[dict]:

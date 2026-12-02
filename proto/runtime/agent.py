@@ -849,7 +849,8 @@ class ProtoAgent:
             else:
                 breaker.record_failure(incident, permit=permit,
                                        immediate=(can_failover or bool(route and incident in (
-                                           "model_unauthorized", "model_forbidden"))))
+                                           "model_unauthorized", "model_forbidden"))),
+                                       provider_code=failure.provider_code)
             self.activity_event("model_failed", reason=incident, **activity)
             attempt_event("model_failed", reason=incident, http_status=failure.http_status,
                           exception_type=failure.exception_type, failover_eligible=can_failover,

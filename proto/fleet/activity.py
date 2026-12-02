@@ -50,6 +50,14 @@ REASONS = {
 }
 
 
+_MODEL_ACTION_HINTS = {
+    "model_forbidden": "请到顶栏「模型接入」核对协议、Base URL 与模型名是否匹配套餐，并点「测试连通」验证。",
+    "model_unauthorized": "请到顶栏「模型接入」检查 API Key 是否正确或过期，并点「测试连通」验证。",
+    "model_not_found": "请到顶栏「模型接入」核对 Base URL 路径与模型名是否正确，并点「测试连通」验证。",
+    "model_unreachable": "请检查网络或本地模型服务是否已启动，并可在「模型接入」点「测试连通」排查。",
+}
+
+
 def _reason(raw):
     if raw in REASONS:
         return raw
@@ -223,7 +231,10 @@ def activity_reply(snapshot, *, detailed=False):
             text += "模型处于熔断冷却或正在做恢复试探。"
             cause = REASONS.get(model["reason"])
             if cause and model["reason"] != "circuit_breaker_open":
-                text += f"接入目前受阻：{cause}。"
+                code = model.get("provider_code")
+                code_tag = f"（错误码 {code}）" if code else ""
+                tip = _MODEL_ACTION_HINTS.get(model["reason"], "")
+                text += f"接入目前受阻：{cause}{code_tag}。{tip}"
     if snapshot["autonomy"]:
         text += REASONS[snapshot["autonomy"]] + "。"
         if snapshot.get("budget_detail"):

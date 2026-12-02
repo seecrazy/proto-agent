@@ -178,7 +178,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _api(self, method: str, parsed):
         server: ProtoWebServer = self.server
         path, query = parsed.path, parse_qs(parsed.query)
-        if path in {"/api/models", "/api/models/groups", "/api/models/select", "/api/models/reload"}:
+        if path in {"/api/models", "/api/models/groups", "/api/models/select",
+                    "/api/models/reload", "/api/models/test"}:
             return self._models(method, path, server)
         autonomy = _AUTONOMY_RE.fullmatch(path)
         if autonomy:
@@ -552,6 +553,10 @@ class _Handler(BaseHTTPRequestHandler):
                 if set(body) != {"expected_revision", "main", "fast"}:
                     raise ModelConfigError("invalid_model_request")
                 result = catalog.select(body["main"], body["fast"], expected)
+            elif path == "/api/models/test":
+                if set(body) != {"profile"}:
+                    raise ModelConfigError("invalid_model_request")
+                result = catalog.test_profile(body["profile"])
             else:
                 if set(body) != {"expected_revision"}:
                     raise ModelConfigError("invalid_model_request")

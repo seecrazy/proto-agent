@@ -519,7 +519,8 @@ def test_breakers_are_per_agent_and_configuration(tmp_path, endpoint):
 
 
 @pytest.mark.parametrize("method,path", [("GET", "/api/models"), ("POST", "/api/models"),
-                                         ("POST", "/api/models/select"), ("POST", "/api/models/reload")])
+                                         ("POST", "/api/models/select"), ("POST", "/api/models/reload"),
+                                         ("POST", "/api/models/test")])
 def test_all_model_routes_require_token(web, method, path):
     server, _, catalog = web
     status, _ = request(server, method, path, {} if method == "POST" else None, authenticated=False)
@@ -618,8 +619,9 @@ const elements = {};
 for (const identity of ["model-key", "model-clear-key", "model-main", "model-fast", "model-profile",
                        "model-name", "model-style", "model-base", "model-id", "model-key-label", "model-message", "model-execution-mode",
                        "model-group", "model-group-name", "model-group-add", "model-group-members",
-                       "model-selection-now", "model-group-count", "model-profile-hint"])
-  elements[identity] = {value: "", textContent: "", innerHTML: "", checked: false};
+                       "model-selection-now", "model-group-count", "model-profile-hint",
+                       "model-preset", "model-test-result"])
+  elements[identity] = {value: "", textContent: "", innerHTML: "", checked: false, className: ""};
 elements["model-panel"] = {querySelectorAll: () => [], showModal() {}, close() {}};
 const document = {getElementById: identity => elements[identity]};
 const esc = value => value.replaceAll("<", "&lt;");
@@ -691,3 +693,171 @@ async function refreshState() {}
 '''
     result = subprocess.run([node, "-e", harness + script + assertions], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_models_presets_and_connectivity_probe_api(tmp_path):
+    """M96: GET /api/models 含供应商预设；POST /api/models/test 实测 200/403/401/404，不写盘、不改版本、不泄露密钥。"""
+    import http.server
+    from proto.llm.catalog import _probe_hint
+    from proto.web.server import ProtoWebServer
+
+    secret = "probe-secret-key-xyz"
+    probe_state = {"mode": "ok", "seen_auth": None, "seen_path": None}
+
+    class FakeLLMHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            _ = self.rfile.read(length)
+            probe_state["seen_path"] = self.path
+            probe_state["seen_auth"] = self.headers.get("Authorization") or self.headers.get("x-api-key")
+            mode = probe_state["mode"]
+            if mode == "ok_anthropic":
+                body = json.dumps({"content": [{"type": "text", "text": "OK"}]}).encode("utf-8")
+                self.send_response(200)
+            elif mode == "ok_openai":
+                body = json.dumps({"choices": [{"message": {"content": "OK"}}]}).encode("utf-8")
+                self.send_response(200)
+            elif mode == "403":
+                body = json.dumps({"error": {"code": "model_access_denied", "message": "No permission"}}).encode("utf-8")
+                self.send_response(403)
+            elif mode == "401":
+                body = json.dumps({"error": {"code": "1000", "message": "bad key"}}).encode("utf-8")
+                self.send_response(401)
+            elif mode == "non_dict":
+                body = b"[]"
+                self.send_response(200)
+            elif mode == "drop":
+                self.close_connection = True
+                return
+            else:
+                body = json.dumps({"error": {"code": "not_found", "message": "missing"}}).encode("utf-8")
+                self.send_response(404)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    llm_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeLLMHandler)
+    threading.Thread(target=llm_srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{llm_srv.server_address[1]}"
+
+    agent = ProtoAgent(data_dir=tmp_path / "m96_web", llm=None, goal_interval_s=10**9)
+    srv = ProtoWebServer(agent, host="127.0.0.1", port=0, heartbeat_s=0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        # 1. GET /api/models 带 presets
+        status, catalog_view = request(srv, "GET", "/api/models")
+        assert status == 200
+        preset_ids = {p["id"]: p for p in catalog_view["presets"]}
+        assert preset_ids["zhipu-coding"]["api_style"] == "anthropic"
+        assert preset_ids["zhipu-coding"]["base_url"] == "https://open.bigmodel.cn/api/anthropic"
+        assert preset_ids["zhipu-coding-openai"]["base_url"] == "https://open.bigmodel.cn/api/coding/paas/v4"
+
+        # 2. 保存一个带密钥的接入（revision 0 -> 1）
+        status, saved = request(srv, "POST", "/api/models", {
+            "expected_revision": 0,
+            "profile": {"name": "本地桩", "api_style": "anthropic", "base_url": base,
+                        "model": "glm-5.3", "api_key": secret},
+        })
+        assert status == 200 and saved["revision"] == 1
+        pid = saved["saved_id"]
+
+        # 3. 复用已存密钥测试 Anthropic 200（留空 api_key）
+        probe_state["mode"] = "ok_anthropic"
+        status, res = request(srv, "POST", "/api/models/test", {
+            "profile": {"id": pid, "name": "本地桩", "api_style": "anthropic", "base_url": base,
+                        "model": "glm-5.3", "api_key": "", "clear_api_key": False},
+        })
+        assert status == 200 and res["ok"] is True
+        assert res["endpoint"] == base + "/v1/messages"
+        assert res["reply_preview"] == "OK"
+        assert probe_state["seen_auth"] == f"Bearer {secret}" or probe_state["seen_auth"] == secret
+        assert secret not in json.dumps(res)
+        # 测试不改 revision、不落盘改动
+        assert srv.manager.models.view()["revision"] == 1
+
+        # 4. 测试 403 -> 返回 provider_code + 排查建议
+        probe_state["mode"] = "403"
+        status, res = request(srv, "POST", "/api/models/test", {
+            "profile": {"id": pid, "name": "本地桩", "api_style": "openai", "base_url": base,
+                        "model": "glm-5.3", "api_key": "", "clear_api_key": False},
+        })
+        assert status == 200 and res["ok"] is False
+        assert res["http_status"] == 403 and res["reason"] == "model_forbidden"
+        assert res["provider_code"] == "model_access_denied"
+        assert "403" in res["hint"] and secret not in json.dumps(res)
+
+        # 5. 测试 401 & 404
+        probe_state["mode"] = "401"
+        status, res401 = request(srv, "POST", "/api/models/test", {
+            "profile": {"api_style": "openai", "base_url": base, "model": "m", "api_key": "bad"},
+        })
+        assert status == 200 and res401["ok"] is False and res401["reason"] == "model_unauthorized"
+        assert "API Key" in res401["hint"]
+
+        probe_state["mode"] = "404"
+        status, res404 = request(srv, "POST", "/api/models/test", {
+            "profile": {"api_style": "openai", "base_url": base, "model": "m", "api_key": "k"},
+        })
+        assert status == 200 and res404["ok"] is False and res404["reason"] == "model_not_found"
+
+        # 5b. 非对象 JSON 200 与对端直接断开（RemoteDisconnected）都不应 500
+        probe_state["mode"] = "non_dict"
+        status, res_nd = request(srv, "POST", "/api/models/test", {
+            "profile": {"api_style": "openai", "base_url": base, "model": "m", "api_key": "k"},
+        })
+        assert status == 200 and res_nd["ok"] is False and res_nd["hint"]
+
+        probe_state["mode"] = "drop"
+        status, res_drop = request(srv, "POST", "/api/models/test", {
+            "profile": {"api_style": "openai", "base_url": base, "model": "m", "api_key": "k"},
+        })
+        assert status == 200 and res_drop["ok"] is False and res_drop["reason"] == "model_unreachable"
+
+        # 6. 非法输入 400（未知 id、无效 URL）
+        status, err = request(srv, "POST", "/api/models/test", {
+            "profile": {"id": "ghost", "api_style": "openai", "base_url": base, "model": "m"},
+        })
+        assert status == 400 and err["error"] == "unknown_model"
+
+        # 7. 智谱 /api/v1 误填场景给出精准路径指引
+        zhipu_hint = _probe_hint("model_forbidden", "https://open.bigmodel.cn/api/v1", "openai", "model_access_denied")
+        assert "/api/anthropic" in zhipu_hint and "/api/coding/paas/v4" in zhipu_hint
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        llm_srv.shutdown()
+        llm_srv.server_close()
+
+
+def test_breaker_and_activity_surface_provider_code_and_action_hint():
+    """M96: 熔断器记录 provider_code，在线状态摘要对 403/401/404 给出错误码与排查入口。"""
+    from proto.fleet.activity import activity_reply
+    from proto.llm.breaker import CircuitBreaker
+
+    cb = CircuitBreaker()
+    cb.record_failure("model_forbidden", immediate=True, provider_code="model_access_denied")
+    snap = cb.snapshot()
+    assert snap["provider_code"] == "model_access_denied"
+    text = activity_reply({
+        "run": None, "last_run": None, "events": [], "goal": "",
+        "autonomy": "", "model": snap,
+    })
+    assert "model_access_denied" in text
+    assert "测试连通" in text
+    cb.record_success()
+    assert cb.snapshot()["provider_code"] is None
+
+
+def test_console_model_panel_has_presets_and_test_button():
+    html = (Path(__file__).resolve().parents[1] / "proto/web/index.html").read_text(encoding="utf-8")
+    assert 'id="model-preset"' in html
+    assert 'onchange="applyModelPreset()"' in html
+    assert 'id="model-test-btn"' in html
+    assert 'onclick="testModelProfile()"' in html
+    assert 'id="model-test-result"' in html
+    assert '"/api/models/test"' in html
+

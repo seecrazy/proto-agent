@@ -9,6 +9,7 @@ from __future__ import annotations
 import time
 import threading
 from dataclasses import dataclass
+from http.client import HTTPException
 from typing import Optional
 from urllib.error import HTTPError, URLError
 
@@ -60,7 +61,7 @@ def describe_model_failure(error):
             return ModelFailure(reason, exception_type, error.code, "headers", provider_code)
         if isinstance(error, NETWORK_TIMEOUTS):
             return ModelFailure("model_timeout", exception_type, provider_code=provider_code)
-        if isinstance(error, ConnectionError):
+        if isinstance(error, (ConnectionError, HTTPException)):
             return ModelFailure("model_unreachable", exception_type, provider_code=provider_code)
         if error.__cause__ is not None:
             pending.append(error.__cause__)
@@ -109,6 +110,7 @@ class CircuitBreaker:
         self._opened_at = 0.0
         self._state = "closed"   # closed | open | half_open
         self._reason = ""
+        self._provider_code = ""
         self._lock = threading.Lock()
         self._generation = 0
 
@@ -121,6 +123,7 @@ class CircuitBreaker:
         with self._lock:
             retry_at = self._opened_at + self._cooldown if self._state == "open" else None
             return {"state": self._state, "retry_at": retry_at, "reason": self._reason,
+                    "provider_code": self._provider_code or None,
                     "waiting": self._state == "half_open" or bool(retry_at and time.time() < retry_at)}
 
     def allow(self) -> bool:
@@ -142,18 +145,21 @@ class CircuitBreaker:
             self._fails = 0
             self._state = "closed"
             self._reason = ""
+            self._provider_code = ""
 
     def release(self, permit):
         with self._lock:
             if self._generation == permit and self._state == "half_open":
                 self._state = "open"
 
-    def record_failure(self, reason="model_request_failed", *, permit=None, immediate=False) -> None:
+    def record_failure(self, reason="model_request_failed", *, permit=None, immediate=False,
+                       provider_code=None) -> None:
         with self._lock:
             if permit is not None and permit != self._generation:
                 return
             self._fails += 1
             self._reason = reason
+            self._provider_code = str(provider_code or "")[:40]
             if immediate or self._state == "half_open" or self._fails >= self._threshold:
                 self._state = "open"
                 self._opened_at = time.time()

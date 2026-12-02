@@ -4,7 +4,7 @@
 > 哪里可靠、哪里有坑、当前进行到哪。设计细节看 [DESIGN.md](DESIGN.md)，进度看
 > [PROGRESS.md](PROGRESS.md)，风险账本看 [DEBT.md](DEBT.md)；本文只讲「接手需要的操作事实」。
 >
-> 更新：2026-12-02（M95：三路交叉检查打磨——伙伴视角刷新、参数点击/额度保活与 0 上限、审计链/立即行动/审批/任务/交付错误中文化、空舰队态收口、聊天失败还原、表单回车防空指针）。
+> 更新：2026-12-03（M96：模型面板供应商预设、`POST /api/models/test` 只读连通探针、运行时 403/401/404 透出 `provider_code` 与排查指引）。
 >
 > **维护约定**：改了行为就同步改本文——修复清单补一行、边界变化改说法、完成的事项从
 > 「下一步」划掉；与 PROGRESS/DEBT 同一提交内更新，不留「下一轮再补文档」的欠账。
@@ -142,6 +142,7 @@ proto/
  箭头由「同特异性更靠后」的带图简写提供 |
 | M94（2026-12-02） | Agent 创建与舰队卡片：`proto/web/index.html` 与 CLI 去掉误导性「保存草稿」改为「创建 Agent」（仍保留先预览边界与默认不启用后台自治）；`proto/fleet/manager.py` 的 `activity_of` 取消未知事件兜底「交互中」改「待命」并补齐熔断/受阻/协作等标签、`_stored_view` 给默认「待命」消除 `?`；卡片明确前缀「自治：…」「动态：…」按语义着色（待命灰、仅受阻红），待启用卡片直给高亮「启用自治」按钮、当前选中卡加蓝框标记 |
 | M95（2026-12-02） | 交叉检查打磨 8 项修复：伙伴视角刷新前恢复并隐藏 `.tech` 提示；参数名点击锁定/解锁生效；额度行内编辑防 8 秒轮询销毁、开放 `global_calls` 可改、支持 `0` 上限并去 repr；`force_act`/审批拒绝（防 `undefined`）/指派任务/交付项错误全量中文化与 `window.__EVT` 审计链中文化；空舰队态自动切舰队级页签、执行链不卡「同步中…」、模型面板不误报顶栏刷新失败；聊天超长前置拦截与失败还原输入框；表单回车 `event.submitter` 判空；`_stored_view` 补 `muted: False` |
+| M96（2026-12-03） | 模型接入防呆与可诊断性：Web 模型面板新增「供应商预设」快捷填充（复用 `client.PRESETS`，含智谱 Coding Plan Anthropic/OpenAI、智谱按量 PaaS、OpenAI、DeepSeek、Ollama）与「测试连通」按钮（`POST /api/models/test`，只读最小探针不写盘不触熔断不清空输入框密钥，给出 HTTP 状态/`provider_code`/目标 URL/针对性排查建议）；`CircuitBreaker` 与 `activity_reply` 对 403/401/404 透出 `provider_code` 并引导到模型面板测试连通 |
 
 测试侧：`tests/conftest.py` 的能力探测与三个显式标记（requires_symlink / requires_posix_mode_bits / requires_auto_execution_backend）；进化沙盒机制用例用 `sandbox_test_backend()`，直调用例用 `subprocess_execution`。
 

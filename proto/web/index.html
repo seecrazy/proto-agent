@@ -229,6 +229,12 @@
   #model-group-members button:disabled { opacity: .5; cursor: default; }
   #model-message { margin: 0; padding: 8px 20px; border-top: 1px solid var(--border);
     white-space: pre-wrap; overflow-wrap: anywhere; }
+  .model-test { margin: 8px 0 0; padding: 8px 10px; border-radius: 6px; font-size: 12px;
+    line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+    background: var(--panel2); border: 1px solid var(--border); color: var(--dim); }
+  .model-test:empty { display: none; }
+  .model-test.ok { border-color: var(--good); color: var(--good); }
+  .model-test.err { border-color: var(--bad); color: var(--text); }
   .agent-panel output, .agent-panel pre { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
   .agent-panel pre { font: inherit; padding: 8px; background: var(--panel2); border-radius: 6px; }
   .coord-form { display: grid; gap: 8px; margin: 8px 0; }
@@ -437,19 +443,22 @@
       <summary>新增 / 编辑模型接入<span class="empty">单个模型的名称 / 协议 / 地址 / 密钥；可先建接入再放进组</span></summary>
       <label><span>模型接入（保存不会自动切换；选项后缀「含密钥」表示已存 Key）</span><select id="model-profile" onchange="fillModelProfile()"></select></label>
       <p class="empty" id="model-profile-hint" aria-live="polite"></p>
+      <label><span>供应商预设（快捷填充协议与正确地址，不改动密钥）</span><select id="model-preset" onchange="applyModelPreset()"></select></label>
       <div class="model-grid">
-        <label><span>显示名称</span><input id="model-name" autocomplete="off" placeholder="例如：本地编码模型"></label>
+        <label><span>显示名称</span><input id="model-name" autocomplete="off" placeholder="例如：智谱主模型"></label>
         <label><span>协议</span><select id="model-style"><option value="openai">OpenAI compatible</option><option value="anthropic">Anthropic compatible</option></select></label>
       </div>
-      <label><span>Base URL（不含密钥、查询参数或片段）</span><input id="model-base" type="url" placeholder="http://localhost:11434/v1"></label>
-      <label><span>模型名 / Endpoint ID</span><input id="model-id" autocomplete="off" placeholder="供应商支持的模型标识"></label>
+      <label><span>Base URL（不含密钥、查询参数或片段）</span><input id="model-base" type="url" placeholder="如 https://open.bigmodel.cn/api/anthropic 或 http://localhost:11434/v1"></label>
+      <label><span>模型名 / Endpoint ID</span><input id="model-id" autocomplete="off" placeholder="如 glm-5.3 / glm-5.3-flash / gpt-4o-mini"></label>
       <label><span>执行决策（不影响聊天）</span><select id="model-execution-mode">
         <option value="auto">自动（识别已验证的兼容地址）</option><option value="native">结构化流式</option><option value="legacy">兼容文本</option>
       </select></label>
       <label><span id="model-key-label">API Key（本地模型可留空）</span><input id="model-key" type="password" autocomplete="new-password"></label>
       <label><input id="model-clear-key" type="checkbox"> 显式清除已有密钥（否则编辑留空保留原密钥）</label>
       <div class="btns"><button class="primary" onclick="saveModelProfile()">保存接入</button>
+        <button type="button" id="model-test-btn" onclick="testModelProfile()">测试连通</button>
         <button onclick="closeModels()">关闭</button></div>
+      <div class="model-test" id="model-test-result" role="status" aria-live="polite"></div>
     </details>
   </div>
   <p class="empty" id="model-message" role="status" aria-live="polite"></p>
@@ -1041,13 +1050,41 @@ function clearModelSecret() {
   document.getElementById("model-key").value = "";
   document.getElementById("model-clear-key").checked = false;
 }
+function clearModelTestResult() {
+  const box = document.getElementById("model-test-result");
+  if (!box) return;
+  box.textContent = "";
+  box.className = "model-test";
+}
 function closeModels() {
   clearModelSecret();
+  clearModelTestResult();
   document.getElementById("model-panel").close();
 }
 async function openModels() {
   document.getElementById("model-panel").showModal();
   await refreshModels();
+}
+function renderModelPresets(presets) {
+  const sel = document.getElementById("model-preset");
+  if (!sel) return;
+  const rows = Array.isArray(presets) ? presets : [];
+  sel.innerHTML = '<option value="">— 手动填写 / 或选供应商预设快捷填充 —</option>' +
+    rows.map(row => `<option value="${esc(row.id)}">${esc(row.label)}（${esc(row.base_url)}）</option>`).join("");
+  sel.value = "";
+}
+function applyModelPreset() {
+  const sel = document.getElementById("model-preset");
+  if (!sel || !sel.value || !modelCatalog) return;
+  const preset = (modelCatalog.presets || []).find(row => row.id === sel.value);
+  if (!preset) return;
+  document.getElementById("model-style").value = preset.api_style;
+  document.getElementById("model-base").value = preset.base_url;
+  const idInput = document.getElementById("model-id");
+  const nameInput = document.getElementById("model-name");
+  if (!idInput.value.trim()) idInput.value = preset.model;
+  if (!nameInput.value.trim()) nameInput.value = idInput.value.trim() || preset.model;
+  clearModelTestResult();
 }
 function fillModelProfile() {
   const identity = document.getElementById("model-profile").value;
@@ -1058,6 +1095,8 @@ function fillModelProfile() {
     : "当前为新增模式——保存将创建一个新接入";
   const fold = document.getElementById("model-profiles");
   if (fold && profile) fold.open = true;      // 编辑已有接入时自动展开（与模型组一致）
+  const presetSel = document.getElementById("model-preset");
+  if (presetSel) presetSel.value = "";
   document.getElementById("model-name").value = profile?.name || "";
   document.getElementById("model-style").value = profile?.api_style || "openai";
   document.getElementById("model-base").value = profile?.base_url || "";
@@ -1066,6 +1105,7 @@ function fillModelProfile() {
   document.getElementById("model-key-label").textContent = profile?.has_api_key
     ? "API Key（已有密钥；留空保留，不会回显）" : "API Key（本地模型可留空）";
   clearModelSecret();
+  clearModelTestResult();
 }
 function modelProfileOption(profile) {
   const key = profile.has_api_key ? "（含密钥）" : "";
@@ -1189,6 +1229,7 @@ function renderModels(state) {
   document.getElementById("model-fast").value = state.selection.fast || "";
   document.getElementById("model-profile").value = state.profiles.some(row => row.id === previous) ? previous : "";
   document.getElementById("model-group").value = groups.some(row => row.id === previousGroup) ? previousGroup : "";
+  renderModelPresets(state.presets);
   renderModelSelectionNow(state);
   fillModelProfile();
   fillModelGroup();
@@ -1237,6 +1278,64 @@ async function saveModelProfile() {
   await modelAction(() => api("POST", "/api/models", {expected_revision: modelCatalog.revision, profile}), "接入已保存；活动接入的修改下一次调用生效，新接入选择后应用");
   document.getElementById("model-profile").value = "";   // 保存后回新增态：连续新建不再覆盖
   fillModelProfile();
+}
+async function testModelProfile() {
+  if (modelBusy || !modelCatalog) return;
+  const box = document.getElementById("model-test-result");
+  const identity = document.getElementById("model-profile").value;
+  const base_url = document.getElementById("model-base").value.trim();
+  const model = document.getElementById("model-id").value.trim();
+  if (!base_url || !model) {
+    if (box) { box.className = "model-test err"; box.textContent = "请先填写 Base URL 和模型名，再测试连通。"; }
+    return;
+  }
+  const profile = {
+    name: document.getElementById("model-name").value.trim() || model,
+    api_style: document.getElementById("model-style").value,
+    base_url,
+    model,
+    execution_mode: document.getElementById("model-execution-mode").value,
+    api_key: document.getElementById("model-key").value,
+    clear_api_key: document.getElementById("model-clear-key").checked,
+    ...(identity ? {id: identity} : {}),
+  };
+  modelBusy = true;
+  const controls = [...document.getElementById("model-panel").querySelectorAll("button,input,select")]
+    .filter(control => !control.disabled);
+  controls.forEach(control => control.disabled = true);
+  if (box) { box.className = "model-test"; box.textContent = "正在发送最小探针测试连通（最多 15 秒）…"; }
+  try {
+    const res = await api("POST", "/api/models/test", {profile});
+    if (!box) return;
+    if (res.ok) {
+      box.className = "model-test ok";
+      box.textContent = `✓ 连通成功（${res.latency_ms} ms）\n目标：POST ${res.endpoint} · 模型 ${res.model}` +
+        (res.reply_preview ? `\n响应预览：${res.reply_preview}` : "");
+    } else {
+      const reasons = typeof LIVE_REASONS === "object" ? LIVE_REASONS : {};
+      const label = reasons[res.reason] || res.reason || "调用失败";
+      const httpTag = res.http_status ? `（HTTP ${res.http_status}）` : "";
+      const codeTag = res.provider_code ? ` [${res.provider_code}]` : "";
+      box.className = "model-test err";
+      box.textContent = `✗ 连通失败${httpTag} · ${label}${codeTag}（${res.latency_ms} ms）` +
+        `\n目标：POST ${res.endpoint} · 模型 ${res.model}` +
+        `\n排查建议：${res.hint || "请核对协议、地址与密钥。"}`;
+    }
+  } catch (error) {
+    if (box) {
+      const errMap = {
+        invalid_model_url: "Base URL 格式不合法（需为 http:// 或 https://，不含空格、查询参数或片段）。",
+        missing_model_field: "必填字段为空，请检查 Base URL 与模型名。",
+        conflicting_api_key_action: "不能同时填写新密钥并勾选「清除已有密钥」。",
+        unknown_model: "该接入已不在目录中，请先点击「刷新目录」。",
+      };
+      box.className = "model-test err";
+      box.textContent = `✗ 无法发起测试：${errMap[error.message] || error.message}`;
+    }
+  } finally {
+    controls.forEach(control => control.disabled = false);
+    modelBusy = false;
+  }
 }
 async function saveModelGroup() {
   if (modelBusy || !modelCatalog) return;

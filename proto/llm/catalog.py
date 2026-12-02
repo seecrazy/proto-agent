@@ -9,14 +9,17 @@ import os
 import re
 import tempfile
 import threading
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from proto.llm.breaker import describe_model_failure
 from proto.llm.client import (AnthropicCompatClient, LLMClient, LLMError,
-                              OpenAICompatClient, pressure_key)
+                              OpenAICompatClient, pressure_key, provider_presets)
 from proto.llm.decision import EXECUTION_MODES
+from proto.llm.errors import ModelPressureWait, ModelResponseError
 
 
 GROUP_PREFIX = "group:"
@@ -284,6 +287,7 @@ class ModelCatalog:
                 profile["has_api_key"] = bool(profile.pop("api_key"))
             state["external_client"] = (state["selection"]["main"] is None
                                         and self._fallback["main"] is not None)
+            state["presets"] = provider_presets()
             return state
 
     def save_profile(self, profile, expected_revision):
@@ -352,6 +356,66 @@ class ModelCatalog:
             self._check_revision(expected_revision)
             return self._publish(self._read())
 
+    def test_profile(self, profile):
+        """只读连通探针：校验表单/已有接入参数并发送最小请求，不写盘、不改版本、不触碰熔断器。"""
+        fields = {"id", "name", "api_style", "base_url", "model", "api_key", "clear_api_key", "execution_mode"}
+        if not isinstance(profile, dict) or set(profile) - fields:
+            raise ModelConfigError("invalid_model_profile")
+        with self._lock:
+            if "id" in profile:
+                identity = profile["id"]
+                if not isinstance(identity, str):
+                    raise ModelConfigError("invalid_model_id")
+                current = next((row for row in self._state["profiles"] if row["id"] == identity), None)
+                if current is None:
+                    raise ModelConfigError("unknown_model")
+            else:
+                identity = "probe"
+                current = {}
+            merged = dict(current)
+            merged.update({key: value for key, value in profile.items()
+                           if key not in ("api_key", "clear_api_key")})
+            merged["id"] = identity
+            if not str(merged.get("name") or "").strip():
+                merged["name"] = "probe"
+            clear = profile.get("clear_api_key", False)
+            if type(clear) is not bool:
+                raise ModelConfigError("invalid_api_key_action")
+            key = _text(profile.get("api_key", ""), 4096, empty=True)
+            if clear and key:
+                raise ModelConfigError("conflicting_api_key_action")
+            merged["api_key"] = "" if clear else key or current.get("api_key", "")
+            resolved = _profile(merged)
+        cls = AnthropicCompatClient if resolved["api_style"] == "anthropic" else OpenAICompatClient
+        client = cls(base_url=resolved["base_url"], api_key=resolved["api_key"], model=resolved["model"],
+                     timeout_s=15, max_tokens=16, execution_mode=resolved.get("execution_mode", "auto"))
+        endpoint = client._base + client._path
+        started = time.monotonic()
+        try:
+            reply = client.complete("Connectivity check. Reply with OK.", "ping")
+        except (LLMError, ModelPressureWait, ModelResponseError) as exc:
+            failure = describe_model_failure(exc)
+            return {
+                "ok": False,
+                "latency_ms": round((time.monotonic() - started) * 1000),
+                "endpoint": endpoint,
+                "api_style": resolved["api_style"],
+                "model": resolved["model"],
+                "reason": failure.reason,
+                "http_status": failure.http_status,
+                "provider_code": failure.provider_code,
+                "hint": _probe_hint(failure.reason, resolved["base_url"], resolved["api_style"], failure.provider_code),
+            }
+        preview = " ".join(str(reply or "").split())[:80]
+        return {
+            "ok": True,
+            "latency_ms": round((time.monotonic() - started) * 1000),
+            "endpoint": endpoint,
+            "api_style": resolved["api_style"],
+            "model": resolved["model"],
+            "reply_preview": preview,
+        }
+
     def client(self, role):
         with self._lock:
             active = self._state["selection"]["main"] is not None
@@ -410,3 +474,31 @@ class ModelCatalog:
                 return f"{profile['model']} @ {profile['base_url']} ({profile['api_style']})"
             client = self._fallback[role]
             return client.describe() if hasattr(client, "describe") else "启动注入客户端"
+
+
+def _probe_hint(reason, base_url, api_style, provider_code):
+    parsed = urlsplit(base_url)
+    host = (parsed.hostname or "").lower()
+    path = parsed.path.rstrip("/")
+    zhipu_known = {"/api/anthropic"} if api_style == "anthropic" else {"/api/coding/paas/v4", "/api/paas/v4"}
+    if host == "open.bigmodel.cn" and path not in zhipu_known:
+        return ("智谱端点与协议不匹配：Coding Plan 请选 Anthropic 协议 + https://open.bigmodel.cn/api/anthropic"
+                "（或 OpenAI 协议 + https://open.bigmodel.cn/api/coding/paas/v4）；"
+                "按量 PaaS 请选 OpenAI 协议 + https://open.bigmodel.cn/api/paas/v4。")
+    if reason == "model_forbidden":
+        return ("模型端拒绝访问（403）：请核对模型名是否在当前 Key/套餐权限内，"
+                "以及协议（OpenAI / Anthropic）与 Base URL 是否正确。")
+    if reason == "model_unauthorized":
+        return "身份校验失败（401）：请检查 API Key 是否填写正确、无多余空格，或是否与当前端点匹配。"
+    if reason == "model_not_found":
+        return "接口或模型不存在（404）：请核对 Base URL 路径与模型名拼写。"
+    if reason == "model_quota_exhausted":
+        return "账户额度已用尽或余额不足，请检查供应商账户余额或更换接入。"
+    if reason == "model_rate_limited":
+        return "触发供应商限流（429）：地址与 Key 大概率有效，请稍后再试。"
+    if reason in ("model_timeout", "model_unreachable"):
+        return "15 秒内无法连接模型端：请检查 Base URL 拼写、网络/代理或本地模型服务是否已启动。"
+    if reason == "model_server_error":
+        return "模型端暂时返回 5xx 服务异常，请稍后再试。"
+    return "模型端返回了异常响应：请核对协议（OpenAI / Anthropic）、Base URL 与模型名是否正确。"
+

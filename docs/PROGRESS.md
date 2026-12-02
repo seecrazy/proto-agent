@@ -2,6 +2,15 @@
 
 > 当前完整方案统一阅读 [DESIGN.md](DESIGN.md)。本文件只记录里程碑、实现状态与验证证据，不作为第二份设计。
 
+## M96 — 模型接入防呆与可诊断性补齐：供应商预设、「测试连通」探针与 403/401/404 错误码透出（2026-12-03，主人实测踩坑后即补）
+
+- **背景**：主人在 Web 模型面板手工配置智谱时因界面无预设猜填 `OpenAI compatible + https://open.bigmodel.cn/api/v1`，保存时无连通校验静默成功，聊天后只报笼统的「模型端拒绝请求（403）」且未透出 `model_access_denied` 与排查指向。
+- **改动**：
+  1. **供应商预设单一真值源**（`proto/llm/client.py`、`proto/llm/catalog.py`、`proto/web/index.html`）：`PRESETS` 新增 `zhipu-coding-openai`（`/api/coding/paas/v4`），导出 `provider_presets()` 并随 `GET /api/models` 返回；模型面板「新增 / 编辑模型接入」新增「供应商预设」下拉（智谱 Coding Plan Anthropic/OpenAI、智谱按量 PaaS、OpenAI、DeepSeek、Ollama），选择即填协议与正确 Base URL，不覆盖已有模型名/显示名、不清空密钥。
+  2. **只读「测试连通」探针**（`POST /api/models/test`、`ModelCatalog.test_profile`、`proto/web/index.html`）：复用同套 `_profile` 校验（编辑态留空自动复用已存密钥、锁在网络请求前释放、不写盘、不递增 revision、不触碰熔断器、绝不回显密钥），发送 `max_tokens=16`、`timeout_s=15` 最小探针；面板按钮测试后保留输入框密钥便于直接点「保存接入」，绿框展示耗时/目标/响应预览，红框展示 HTTP 状态、业务错误码、目标 URL 与针对性中文排查建议（含智谱 `/api/v1` 等错路径精准提示）。
+  3. **运行时受阻提示透出 `provider_code` 与排查入口**（`proto/llm/breaker.py`、`proto/runtime/agent.py`、`proto/fleet/activity.py`）：`CircuitBreaker` 记录并随恢复清理 `provider_code`；`activity_reply` 在 403/401/404/不可达时附带 `（错误码 xxx）` 及指引去顶栏「模型接入」核对并点「测试连通」。
+- **验证**：`tests/test_m64_live_models.py` 新增本地真实 HTTP 桩回归（200 Anthropic/OpenAI、403 `model_access_denied`、401、404、非对象 JSON 200、对端直接断开 `RemoteDisconnected`、未知 id 400、无鉴权 401、不改版本、不泄露密钥）、`CircuitBreaker + activity_reply` 透出回归与前端契约回归；真机浏览器端到端实测「复现智谱 `/api/v1` 报错提示 → 一键切智谱预设 → 本地 200 绿框探针且密钥保留」并截图确认；独立 `adversarial-reviewer` 审 diff 抓出非 dict JSON 200 抛 `AttributeError` 与 `complete()` 漏捕 `HTTPException`/`OSError` 两处 500 隐患，均在 `client.py`/`breaker.py` 一并补齐；全量 **1419 passed / 79 skipped / 0 failed**。
+
 ## M95 — 交叉检查打磨：8 项控制台交互断裂、错误路径裸码与边界条件修复（2026-12-02）
 
 - **方法（多路交叉检查 workflow）**：两条独立 `adversarial-reviewer`（前端交互 / 后端边界）+ 干净临时库真实浏览器全路径首访走查三路交叉发现，核实剔除误报后集中修复，再经重启浏览器实测 + 第二轮独立 `adversarial-reviewer` 审 diff 交叉复审。
