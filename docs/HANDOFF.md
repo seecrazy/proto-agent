@@ -34,10 +34,19 @@ python3 -m pytest -q            # 回归（需 pip install -e '.[dev]'）
 macOS 有 `sandbox-exec` 隔离后端：`run_python`/`run_command` 工作区内自动放行，
 可以真实编译/测试。生产实例（作者的监督环境）就是这条路。
 
-### 2.2 Windows（本轮 M90 适配后可用，边界见 §5）
+### 2.2 Windows（M90 适配、M92 起有一键脚本，边界见 §5）
+
+**一键（推荐）**：
 
 ```powershell
 git clone <repo>; cd proto-agent
+scripts\deploy.bat        # venv(.venv-win) → 安装 → 部署向导；实际逻辑在 deploy.ps1
+scripts\start-console.bat # 日常启动；端口 8431，防双开，PROTO_PYTHON 可覆盖解释器
+```
+
+**手动（等价）**：
+
+```powershell
 python -m venv .venv-win
 .venv-win\Scripts\python -m pip install -e '.[dev]'
 cd <你的数据目录>   # 建议放仓库外，如 ..\proto-win-lab

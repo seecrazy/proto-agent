@@ -2,6 +2,14 @@
 
 > 当前完整方案统一阅读 [DESIGN.md](DESIGN.md)。本文件只记录里程碑、实现状态与验证证据，不作为第二份设计。
 
+## M92 — Windows 运维脚本补齐（2026-12-02，服务 G5：接手者零记忆负担）
+
+- **内容**：`scripts/` 原本只有 `.sh`。新增 `deploy.ps1` / `start-console.ps1`（实际逻辑）与 `deploy.bat` / `start-console.bat`（免执行策略垫片，`powershell -NoProfile -ExecutionPolicy Bypass -File` 转发）。与 bash 版逐条对齐：仓库根定位、Python ≥3.9 检查、venv（Windows 约定 `.venv-win`）、安装、向导参数透传；start-console 同款防双开（`Get-NetTCPConnection`）与 `PROTO_CONSOLE_PORT` 覆盖，另加 `PROTO_PYTHON` 解释器覆盖（运维与测试注入口）。
+- **平台细节**：`.ps1` 带 UTF-8 BOM + CRLF（Windows PowerShell 5.1 无 BOM 按 ANSI 读中文必乱码）；Python 探测验证真伪（`python` 可能是 Microsoft Store 占位 stub），依次尝试 python → `py -3` → python3。
+- **实测**：start-console.bat 真实拉起控制台（HTTP 200、令牌打印）、二次运行防双开生效（提示后 exit 0）；deploy.ps1 经 PowerShell Parser 语法校验。回归：`tests/test_scripts.py` 新增 Windows 用例（`PROTO_PYTHON` 注入记录桩，断言仓库根 cwd 与参数原样转发；踩掉 cmd 的 `1>>` 句柄陷阱）。全量 **1410 passed / 79 skipped / 0 failed**。
+- **文档**：README 一键部署/更新控制台两处、HANDOFF §2.2 一键入口同步。
+- **登记**：D23 追加 Windows 负载下 m68 并发审批用例同族目击（约 1/6 全量概率，单跑稳定）。
+
 ## M91 — Windows 绿灯与四个真缺陷修复（2026-12-02，服务 G2/G4：所有实现的功能都能正常运行）
 
 - **目标**：M90 之后继续打磨——「所有设计被实现、所有实现能正常运行」。本轮把 Windows 全量测试从 53 failed 清到 **0 failed（1409 passed / 79 skipped）**，过程中修出四个**跨平台真缺陷**（macOS 上被环境掩盖）。

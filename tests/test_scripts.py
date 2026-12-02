@@ -7,7 +7,10 @@ M78 教训：脚本移入 scripts/ 后 `cd "$(dirname "$0")"` 落在 scripts/ �
 """
 import os
 import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -43,3 +46,32 @@ def test_start_console_runs_from_repo_root_and_forwards_args(tmp_path):
         "工作目录必须是仓库根（proto 包按 cwd 解析）"
     assert lines[1:] == ["-u", "-m", "proto.web",
                          "--data-dir", "./proto_data", "--port", "1"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows 脚本回归（.bat/.ps1）")
+def test_start_console_windows_script_runs_from_repo_root_and_forwards_args(tmp_path):
+    """M92：start-console.bat → .ps1 链路——工作目录必须是仓库根、参数原样转发。
+
+    用 PROTO_PYTHON 注入记录型桩（.bat），不起服务、不占端口；端口 1 无监听，
+    稳定绕开防双开分支（与 bash 版同一手法）。"""
+    shim = tmp_path / "bin"
+    shim.mkdir()
+    recorded = tmp_path / "recorded.txt"
+    stub = shim / "python.bat"
+    stub.write_bytes((
+        "@echo off\r\n"
+        f'>>"{recorded}" echo %CD%\r\n'
+        f'>>"{recorded}" echo %*\r\n').encode("utf-8"))
+    env = dict(os.environ,
+               PROTO_PYTHON=str(stub),
+               PROTO_CONSOLE_PORT="1",
+               PROTO_RECORD=str(recorded))
+    proc = subprocess.run(["cmd", "/c", str(REPO / "scripts" / "start-console.bat")],
+                          env=env, capture_output=True, timeout=60,
+                          encoding="utf-8", errors="replace")   # 控制台输出按本地代码页
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    lines = [line.strip() for line in recorded.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert _normalize_path(lines[0]) == _normalize_path(str(REPO)), \
+        "工作目录必须是仓库根（proto 包按 cwd 解析）"
+    assert lines[1].split() == ["-u", "-m", "proto.web",
+                                "--data-dir", "./proto_data", "--port", "1"]

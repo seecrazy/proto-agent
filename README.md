@@ -54,7 +54,12 @@ flowchart TB
 
 ```bash
 git clone https://github.com/seecrazy/proto-agent && cd proto-agent
-bash scripts/deploy.sh
+bash scripts/deploy.sh          # macOS / Linux
+```
+
+```powershell
+# Windows（M92）：.bat 免执行策略，实际逻辑在同名 .ps1
+scripts\deploy.bat
 ```
 
 脚本依次完成：Python 检查（≥3.9）→ 独立 venv（`.venv`，不污染系统）→ 安装 → **部署向导**。向导引导你：选 LLM（智谱 Coding Plan 默认推荐；**key 用 getpass 输入不回显**）→ 连通性自检 → 固定控制台令牌 → 人设（**数字一键选预设**：软件专家/技术导师/安全研究员/产品全栈/毒舌评审，或 6 自由填写）→ 确认摘要页（**key 只显示掩码，输入数字跳回任意步重选，任意步 `<` 回上一步**）→ 可选 `--install-service` 安装 macOS 开机自启（launchd，KeepAlive）。全部产物是 `proto_data/proto.env`（0600）。**部署完成即达**：向导最后询问"现在开始？"——回车直接拉起 Web 控制台并自动打开浏览器、`t` 进终端对话、装了开机自启则直接打开服务页面，日常启动零记忆负担：
@@ -427,7 +432,7 @@ PROTO 的长期记忆是完整的记忆流（Generative Agents 架构的零依�
 
 **公司与组织：** 在右侧「项目 → 公司与组织 → 管理 / 新建公司」选择扁平协作、职能分层、事业部制或自定义。选中职位可改名称、职责和直属上级，再关联现有 Agent，或从空缺职位新建并任命草稿。每个 Agent 最多任一个职位；聘任不自动启用自治，归档会留下空缺。任职成员改用组织消息：向直属上级汇报、向直属下级指导、与同一上级的同事协作；不允许越级或跨公司。主人可查看和代发，「组织消息」不会触发自动执行，也不改变工具审批或明确指派的项目协作。[组织契约](docs/DESIGN.md#company-organization)
 
-**更新控制台：** 页面与 API 随进程一起更新。若公司弹窗提示后端未加载此功能，请在原启动终端按 `Ctrl+C` 正常退出，再用原数据目录、端口和启动参数重启。默认实例可运行 `bash scripts/start-console.sh`；脚本提示「已在运行」时没有启动新进程，仅刷新浏览器也不会加载新后端。用启动终端输出的完整 URL 重新打开页面。
+**更新控制台：** 页面与 API 随进程一起更新。若公司弹窗提示后端未加载此功能，请在原启动终端按 `Ctrl+C` 正常退出，再用原数据目录、端口和启动参数重启。默认实例可运行 `bash scripts/start-console.sh`（Windows 用 `scripts\start-console.bat`，实际逻辑在同名 `.ps1`；M92）；脚本提示「已在运行」时没有启动新进程，仅刷新浏览器也不会加载新后端。用启动终端输出的完整 URL 重新打开页面。
 
 队列、票据、项目、对话回执、模型冷却和公司数据保存在舰队根下 `.coordination/state.sqlite3`。M75 首次启动自动迁移到 v5；若需要保留回退能力，请在升级前退出实例并冷备份整个数据目录，不要在线只拷贝数据库主文件。[调度 API](docs/DESIGN.md#run-scheduler) · [项目与验收](docs/DESIGN.md#project-delivery) · [实现进展](docs/PROGRESS.md)
 
