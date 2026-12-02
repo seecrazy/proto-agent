@@ -318,6 +318,59 @@
     #side-right { right: 0; }
     main[data-drawer="left"] #side-left, main[data-drawer="right"] #side-right { display: flex; }
   }
+
+  /* ---- M93：所有下拉统一自绘箭头与交互态 ----
+     注意层级：旧规则用 background 简写会清掉 background-image，
+     因此箭头必须由「同特异性且更靠后」的带图简写提供。---- */
+  select {
+    appearance: none; -webkit-appearance: none; cursor: pointer;
+    transition: border-color .12s ease;
+  }
+  select:hover:not(:disabled) { border-color: var(--accent); }
+  select:focus-visible { border-color: var(--accent); outline: 2px solid rgba(79, 140, 255, .3); outline-offset: 1px; }
+  select:disabled { opacity: .55; cursor: default; }
+  select option { background: var(--panel2); color: var(--text); }
+  select optgroup { background: var(--panel); color: var(--dim); font-style: normal; font-weight: 600; }
+  /* 与各上下文规则同特异性、置于其后：带图简写一次给全背景三件套 */
+  select, #model-panel select, .agent-panel select, #agent-select,
+  .coord-form select, #delivery-select, dialog select {
+    background: var(--panel2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='7'%3E%3Cpath d='M1.5 1.5l4.5 4.5 4.5-4.5' stroke='%23a9b4c2' stroke-width='1.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+               no-repeat right 10px center;
+    padding-right: 30px;
+  }
+  #agent-select { color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 30px 4px 8px; font-size: 12px; min-width: 0; max-width: 220px; }
+    border-radius: 6px; padding: 4px 28px 4px 8px; font-size: 12px; min-width: 0; max-width: 220px; }
+
+  /* ---- M93：模型面板——当前选择摘要与模型组成员卡片 ---- */
+  .model-now { margin: 2px 0 6px; padding: 7px 10px; border: 1px solid var(--border);
+    border-left: 3px solid var(--accent); border-radius: 6px; background: var(--panel2);
+    font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+  #model-groups summary { display: flex; align-items: baseline; gap: 8px; }
+  #model-groups summary .empty { font-weight: 400; }
+  #model-group-members { list-style: none; padding: 0; margin: 8px 0 0;
+    display: flex; flex-direction: column; gap: 6px; }
+  #model-group-members li.group-member { display: flex; align-items: center; gap: 8px;
+    padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--panel2); overflow-wrap: anywhere; }
+  #model-group-members li.group-member.drag-over { border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent); }
+  .gm-handle { flex: 0 0 auto; color: var(--dim); cursor: grab; font-size: 13px;
+    user-select: none; }
+  .gm-index { flex: 0 0 auto; width: 22px; height: 22px; border-radius: 50%;
+    display: grid; place-items: center; background: var(--chip); color: var(--dim);
+    font-size: 11px; font-variant-numeric: tabular-nums; }
+  li.group-member[data-role="first"] .gm-index { background: var(--accent); color: #fff; }
+  li.group-member[data-role="second"] .gm-index { background: transparent;
+    border: 1px solid var(--accent); color: var(--accent); }
+  .gm-label { flex: 1; min-width: 0; }
+  .gm-meta { display: block; color: var(--dim); font-size: 11px; }
+  #model-group-members .btns { display: flex; gap: 4px; margin: 0; }
+  #model-group-members .btns button { padding: 3px 9px; font-size: 12px; }
+  #model-group-members button:disabled { opacity: .4; cursor: default; }
+  li.gm-empty { padding: 10px 12px; border: 1px dashed var(--border); border-radius: 8px;
+    color: var(--dim); font-size: 12px; }
+  .gm-count { color: var(--dim); font-size: 12px; margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -332,7 +385,7 @@
   <div class="fleetdots" id="fleet-dots" title="舰队自治（绿=自动 黄=暂停/静音 灰=其他）"></div>
   <span class="topbadge agent-only" id="pending-badge" title="待审批的主动提议" role="button"
         aria-label="待审批提议" onclick="showCat('work')" style="display:none">待批 0</span>
-  <select id="agent-select" onchange="switchAgent(this.value)" style="background:var(--panel2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 8px;font-size:12px"></select>
+  <select id="agent-select" onchange="switchAgent(this.value)" title="切换舰队成员"></select>
   <button id="agent-identity-btn" class="agent-only" onclick="openAgentIdentity()" title="查看固定 ID 和存在时长，或修改显示名称" disabled>名称 / ID</button>
   <button onclick="showCreateAgent()" style="font-size:12px">＋Agent</button>
   <button id="autonomy-btn" class="agent-only" onclick="openAutonomy()" title="当前 Agent 的自治设置">自治</button>
@@ -362,24 +415,27 @@
   <div id="model-scroll">
     <p class="empty">全舰队共享：主模型和快模型均可选择单个接入或模型组。在途请求不中断，下一次调用才应用改动。</p>
     <div class="model-grid">
-      <label><span>主模型</span><select id="model-main" aria-label="主模型"></select></label>
-      <label><span>快模型</span><select id="model-fast" aria-label="快模型"></select></label>
+      <label><span>主模型（对话/归因/执行决策）</span><select id="model-main" aria-label="主模型"></select></label>
+      <label><span>快模型（抽取/反思/规划）</span><select id="model-fast" aria-label="快模型"></select></label>
     </div>
+    <p class="model-now" id="model-selection-now" aria-live="polite"></p>
     <div class="btns"><button class="primary" onclick="selectModels()">应用选择</button>
       <button onclick="refreshModels()">刷新目录</button><button onclick="reloadModels()">从磁盘重载</button></div>
     <details id="model-groups">
-      <summary>新增 / 编辑模型组</summary>
-      <p class="empty">从上往下选择可用接入，每次调用最多实际尝试两个。只把可以接收相同上下文的模型放在同一组。</p>
+      <summary>新增 / 编辑模型组<span class="empty">成员从上到下即尝试顺序；每次调用最多实际尝试两个</span></summary>
+      <p class="empty">只把可以接收相同上下文、能力适配的模型放进同一组；Agent 会跳过忙碌或冷却的成员。</p>
       <div class="model-grid">
-        <label><span>模型组</span><select id="model-group" onchange="fillModelGroup()"></select></label>
+        <label><span>模型组（编辑已有组会自动载入成员）</span><select id="model-group" onchange="fillModelGroup()"></select></label>
         <label><span>组名称</span><input id="model-group-name" maxlength="80" placeholder="例如：编码主用与备用" autocomplete="off"></label>
       </div>
-      <label><span>添加已保存的接入（最多 8 个）</span><select id="model-group-add" onchange="addModelGroupMember()"></select></label>
-      <ol id="model-group-members" aria-label="模型尝试顺序"></ol>
+      <label><span>添加已保存的接入（最多 8 个；拖动 ⠿ 或用箭头调整顺序）</span><select id="model-group-add" onchange="addModelGroupMember()"></select></label>
+      <ol id="model-group-members" aria-label="模型尝试顺序，可拖动或用按钮排序"></ol>
+      <p class="gm-count" id="model-group-count"></p>
       <div class="btns"><button id="model-group-save" class="primary" onclick="saveModelGroup()">保存模型组</button></div>
     </details>
     <h3>新增 / 编辑接入</h3>
-    <label><span>接入配置（保存不会自动切换）</span><select id="model-profile" onchange="fillModelProfile()"></select></label>
+    <label><span>接入配置（保存不会自动切换；选项后缀「含密钥」表示已存 Key）</span><select id="model-profile" onchange="fillModelProfile()"></select></label>
+    <p class="empty" id="model-profile-hint" aria-live="polite"></p>
     <div class="model-grid">
       <label><span>显示名称</span><input id="model-name" autocomplete="off" placeholder="例如：本地编码模型"></label>
       <label><span>协议</span><select id="model-style"><option value="openai">OpenAI compatible</option><option value="anthropic">Anthropic compatible</option></select></label>
@@ -985,6 +1041,10 @@ async function openModels() {
 function fillModelProfile() {
   const identity = document.getElementById("model-profile").value;
   const profile = modelCatalog?.profiles.find(row => row.id === identity);
+  const hint = document.getElementById("model-profile-hint");
+  if (hint) hint.textContent = profile
+    ? `正在编辑已有接入「${profile.name}」——保存将覆盖它；要新增请先选「＋ 新增接入…」`
+    : "当前为新增模式——保存将创建一个新接入";
   document.getElementById("model-name").value = profile?.name || "";
   document.getElementById("model-style").value = profile?.api_style || "openai";
   document.getElementById("model-base").value = profile?.base_url || "";
@@ -995,29 +1055,72 @@ function fillModelProfile() {
   clearModelSecret();
 }
 function modelProfileOption(profile) {
-  return `<option value="${profile.id}">${esc(profile.name)} · ${esc(profile.model)}</option>`;
+  const key = profile.has_api_key ? "（含密钥）" : "";
+  return `<option value="${profile.id}">${esc(profile.name)} · ${esc(profile.model)}${key}</option>`;
 }
 function renderModelGroupMembers() {
   const add = document.getElementById("model-group-add");
   const available = modelCatalog.profiles.filter(row => !modelGroupMembers.includes(row.id));
-  const prompt = modelGroupMembers.length === 8 ? "已达到成员上限" : available.length ? "选择并添加接入" : "没有可添加的接入";
-  add.innerHTML = `<option value="">${prompt}</option>` +
-    (modelGroupMembers.length < 8 ? available.map(modelProfileOption).join("") : "");
+  const full = modelGroupMembers.length >= 8;
+  const prompt = full ? "已达到成员上限（8 个）" : available.length ? "选择接入加入本组 ↓" : "没有可添加的接入";
+  add.innerHTML = `<option value="">${prompt}</option>` + (full ? "" : available.map(modelProfileOption).join(""));
   add.value = "";
-  document.getElementById("model-group-members").innerHTML = modelGroupMembers.map((identity, index) => {
-    const row = modelCatalog.profiles.find(profile => profile.id === identity);
-    return `<li><span>${esc(row.name)} · ${esc(row.model)}</span><div class="btns">
-      <button onclick="moveModelGroupMember(${index},-1)" aria-label="上移第 ${index + 1} 项" ${index === 0 ? "disabled" : ""}>上移</button>
-      <button onclick="moveModelGroupMember(${index},1)" aria-label="下移第 ${index + 1} 项" ${index === modelGroupMembers.length - 1 ? "disabled" : ""}>下移</button>
-      <button onclick="removeModelGroupMember(${index})" aria-label="移除第 ${index + 1} 项">移除</button>
-    </div></li>`;
+  const members = modelGroupMembers.map((identity, index) => {
+    const row = modelCatalog.profiles.find(profile => profile.id === identity)
+      || {name: identity, model: "（已不在目录中）"};
+    const role = index === 0 ? "first" : index === 1 ? "second" : "";
+    const roleText = index === 0 ? "首选：每次调用先尝试" : index === 1 ? "第二顺位：首选受阻时接替" : `第 ${index + 1} 位`;
+    return `<li class="group-member" data-role="${role}" draggable="true"
+      ondragstart="dragGroupRow(event,${index})" ondragover="dragGroupRowOver(event,${index})"
+      ondragleave="groupRowBlur(event)" ondragend="groupDragIndex=-1" ondrop="dropGroupRow(event,${index})">
+      <span class="gm-handle" title="拖动调整顺序" aria-hidden="true">⠿</span>
+      <span class="gm-index" title="${roleText}">${index + 1}</span>
+      <span class="gm-label">${esc(row.name)}<span class="gm-meta">${esc(row.model)}</span></span>
+      <span class="btns">
+        <button onclick="moveModelGroupMember(${index},-1)" aria-label="上移第 ${index + 1} 项" ${index === 0 ? "disabled" : ""}>↑</button>
+        <button onclick="moveModelGroupMember(${index},1)" aria-label="下移第 ${index + 1} 项" ${index === modelGroupMembers.length - 1 ? "disabled" : ""}>↓</button>
+        <button class="danger" onclick="removeModelGroupMember(${index})" aria-label="移除第 ${index + 1} 项">移除</button>
+      </span></li>`;
   }).join("");
+  document.getElementById("model-group-members").innerHTML = members
+    || `<li class="gm-empty">尚未添加成员——从上方下拉选择接入。顺序即尝试顺序：首位首选，次位接替。</li>`;
+  const count = document.getElementById("model-group-count");
+  if (count) count.textContent = modelGroupMembers.length
+    ? `已选 ${modelGroupMembers.length}/8 个成员 · 每次调用按序最多实际尝试 2 个（其余为更深后备）`
+    : "";
+}
+let groupDragIndex = -1;
+function dragGroupRow(event, index) {
+  groupDragIndex = index;
+  try { event.dataTransfer.setData("text/plain", String(index));
+        event.dataTransfer.effectAllowed = "move"; } catch (error) {}
+}
+function dragGroupRowOver(event, index) {
+  if (groupDragIndex < 0 || groupDragIndex === index) return;
+  event.preventDefault();
+  const row = document.getElementById("model-group-members").children[index];
+  if (row && row.classList) row.classList.add("drag-over");
+}
+function groupRowBlur(event) {
+  const row = event.target && event.target.closest ? event.target.closest("li.group-member") : null;
+  if (row) row.classList.remove("drag-over");
+}
+function dropGroupRow(event, index) {
+  event.preventDefault();
+  const from = groupDragIndex;
+  groupDragIndex = -1;
+  if (modelBusy || from < 0 || from === index) return;
+  const [moved] = modelGroupMembers.splice(from, 1);
+  modelGroupMembers.splice(index, 0, moved);
+  renderModelGroupMembers();
 }
 function fillModelGroup() {
   const identity = document.getElementById("model-group").value;
   const group = (modelCatalog.groups || []).find(row => row.id === identity);
   document.getElementById("model-group-name").value = group?.name || "";
   modelGroupMembers = [...(group?.profile_ids || [])];
+  const box = document.getElementById("model-groups");
+  if (box && group) box.open = true;      // 编辑已有组时自动展开
   renderModelGroupMembers();
 }
 function addModelGroupMember() {
@@ -1039,24 +1142,41 @@ function removeModelGroupMember(index) {
   modelGroupMembers.splice(index, 1);
   renderModelGroupMembers();
 }
+function modelTargetLabel(state, identity) {
+  if (!identity) return null;
+  if (identity.startsWith("group:")) {
+    const group = (state.groups || []).find(row => "group:" + row.id === identity);
+    return group ? `${group.name}（组 · ${group.profile_ids.length} 接入）` : null;
+  }
+  const profile = state.profiles.find(row => row.id === identity);
+  return profile ? `${profile.name} · ${profile.model}` : null;
+}
+function renderModelSelectionNow(state) {
+  const main = modelTargetLabel(state, state.selection.main) || "未选择";
+  const fast = state.selection.fast ? (modelTargetLabel(state, state.selection.fast) || "未知接入") : "跟随主模型";
+  const line = document.getElementById("model-selection-now");
+  if (line) line.textContent = `当前应用 ｜ 主模型：${main} · 快模型：${fast}`;
+}
 function renderModels(state) {
   const previous = state.saved_id || document.getElementById("model-profile").value;
   const previousGroup = state.saved_group_id || document.getElementById("model-group").value;
   modelCatalog = state;
   const groups = state.groups || [];
   const options = state.profiles.map(modelProfileOption).join("");
-  const groupTargets = groups.map(row => `<option value="group:${row.id}">${esc(row.name)} · ${row.profile_ids.length} 个接入</option>`).join("");
-  const targets = (groupTargets ? `<optgroup label="模型组">${groupTargets}</optgroup>` : "") +
-    (options ? `<optgroup label="单模型">${options}</optgroup>` : "");
-  document.getElementById("model-main").innerHTML = '<option value="">请选择主模型或模型组</option>' + targets;
-  document.getElementById("model-fast").innerHTML = '<option value="">跟随主模型</option>' + targets;
-  document.getElementById("model-profile").innerHTML = '<option value="">＋新增接入</option>' + options;
-  document.getElementById("model-group").innerHTML = '<option value="">＋新建模型组</option>' +
-    groups.map(row => `<option value="${row.id}">${esc(row.name)}</option>`).join("");
+  const groupTargets = groups.map(row =>
+    `<option value="group:${row.id}">${esc(row.name)}（${row.profile_ids.length} 个接入）</option>`).join("");
+  const targets = (groupTargets ? `<optgroup label="模型组（按序自动切换）">${groupTargets}</optgroup>` : "") +
+    (options ? `<optgroup label="单个接入">${options}</optgroup>` : "");
+  document.getElementById("model-main").innerHTML = '<option value="">— 选择主模型或模型组 —</option>' + targets;
+  document.getElementById("model-fast").innerHTML = '<option value="">跟随主模型（未单独指定）</option>' + targets;
+  document.getElementById("model-profile").innerHTML = '<option value="">＋ 新增接入…</option>' + options;
+  document.getElementById("model-group").innerHTML = '<option value="">＋ 新建模型组…</option>' +
+    groups.map(row => `<option value="${row.id}">${esc(row.name)}（${row.profile_ids.length} 个接入）</option>`).join("");
   document.getElementById("model-main").value = state.selection.main || "";
   document.getElementById("model-fast").value = state.selection.fast || "";
   document.getElementById("model-profile").value = state.profiles.some(row => row.id === previous) ? previous : "";
   document.getElementById("model-group").value = groups.some(row => row.id === previousGroup) ? previousGroup : "";
+  renderModelSelectionNow(state);
   fillModelProfile();
   fillModelGroup();
 }
@@ -1099,6 +1219,8 @@ async function saveModelProfile() {
     ...(identity ? {id: identity} : {}),
   };
   await modelAction(() => api("POST", "/api/models", {expected_revision: modelCatalog.revision, profile}), "接入已保存；活动接入的修改下一次调用生效，新接入选择后应用");
+  document.getElementById("model-profile").value = "";   // 保存后回新增态：连续新建不再覆盖
+  fillModelProfile();
 }
 async function saveModelGroup() {
   if (modelBusy || !modelCatalog) return;
@@ -1111,6 +1233,8 @@ async function saveModelGroup() {
   const group = {name, profile_ids: [...modelGroupMembers], ...(identity ? {id: identity} : {})};
   await modelAction(() => api("POST", "/api/models/groups", {expected_revision: modelCatalog.revision, group}),
     identity ? "模型组已更新；若正在使用，下一次调用生效" : "模型组已保存；请在上方选择并应用");
+  document.getElementById("model-group").value = "";
+  fillModelGroup();
 }
 async function selectModels() {
   if (!modelCatalog) return;

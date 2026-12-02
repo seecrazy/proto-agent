@@ -136,6 +136,11 @@ proto/
 | `proto/evolution/sandbox.py` | preexec_fn/清洁环境补 Windows 分支（M90 漏网） |
 | `workspace._list`/`codetools.list_dir`/活动面板 | 路径输出统一 as_posix（相对路径契约是正斜杠） |
 
+| M93（2026-12-02） | 模型与模型组面板：组编辑器卡片化（拖拽排序+序号徽章+计数）、
+ 保存后自动回新增态防静默覆盖（含常驻编辑/新增提示）、当前选择摘要行、
+ 全部下拉自绘箭头/分组/徽章。CSS 层级注意：`background` 简写会清 background-image，
+ 箭头由「同特异性更靠后」的带图简写提供 |
+
 测试侧：`tests/conftest.py` 的能力探测与三个显式标记（requires_symlink / requires_posix_mode_bits / requires_auto_execution_backend）；进化沙盒机制用例用 `sandbox_test_backend()`，直调用例用 `subprocess_execution`。
 
 ## 5. Windows 下的结构性边界（接手必读）

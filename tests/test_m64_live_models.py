@@ -617,7 +617,8 @@ const assert = require("assert");
 const elements = {};
 for (const identity of ["model-key", "model-clear-key", "model-main", "model-fast", "model-profile",
                        "model-name", "model-style", "model-base", "model-id", "model-key-label", "model-message", "model-execution-mode",
-                       "model-group", "model-group-name", "model-group-add", "model-group-members"])
+                       "model-group", "model-group-name", "model-group-add", "model-group-members",
+                       "model-selection-now", "model-group-count", "model-profile-hint"])
   elements[identity] = {value: "", textContent: "", innerHTML: "", checked: false};
 elements["model-panel"] = {querySelectorAll: () => [], showModal() {}, close() {}};
 const document = {getElementById: identity => elements[identity]};
@@ -653,17 +654,24 @@ async function refreshState() {}
   assert.equal(calls.at(-1).body.expected_revision, 7);
   assert.equal(elements["model-key"].value, "");
   assert(!JSON.stringify(modelCatalog).includes("fresh-secret"));
+  assert.equal(elements["model-profile"].value, "");   // 保存后回新增态，防连续保存覆盖
+  assert(elements["model-profile-hint"].textContent.includes("新增"));
   await selectModels();
   assert.equal(calls.at(-1).path, "/api/models/select");
   assert.equal(calls.at(-1).body.fast, null);
   assert(elements["model-main"].innerHTML.includes('value="group:team"'));
   assert(elements["model-fast"].innerHTML.includes("&lt;编码组>"));
+  assert(elements["model-selection-now"].textContent.includes("alpha"));
+  assert(elements["model-selection-now"].textContent.includes("跟随主模型"));
   elements["model-group"].value = "team";
   fillModelGroup();
   elements["model-group-add"].value = "alpha";
   addModelGroupMember();
   moveModelGroupMember(1, -1);
   assert(elements["model-group-members"].innerHTML.indexOf("&lt;private>") < elements["model-group-members"].innerHTML.indexOf("二号"));
+  assert(elements["model-group-members"].innerHTML.includes("group-member"));
+  assert(elements["model-group-count"].textContent.includes("2/8"));
+  assert(elements["model-group"].innerHTML.includes("1 个接入"));
   reject = true;
   await saveModelGroup();
   assert.deepEqual(calls.at(-1), {method:"POST", path:"/api/models/groups",
