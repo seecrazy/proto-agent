@@ -221,8 +221,8 @@
     background: var(--panel2); color: var(--text); border: 1px solid var(--border);
     border-radius: 6px; padding: 7px; }
   #model-panel .model-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
-  #model-groups { margin: 14px 0; border-block: 1px solid var(--border); padding: 10px 0; }
-  #model-groups summary { cursor: pointer; font-weight: 600; }
+  .model-fold { margin: 14px 0; border-block: 1px solid var(--border); padding: 10px 0; }
+  .model-fold summary { cursor: pointer; font-weight: 600; }
   #model-group-members { padding-left: 25px; }
   #model-group-members li { padding: 5px 0; overflow-wrap: anywhere; }
   #model-group-members .btns { margin-top: 4px; }
@@ -346,8 +346,8 @@
   .model-now { margin: 2px 0 6px; padding: 7px 10px; border: 1px solid var(--border);
     border-left: 3px solid var(--accent); border-radius: 6px; background: var(--panel2);
     font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-  #model-groups summary { display: flex; align-items: baseline; gap: 8px; }
-  #model-groups summary .empty { font-weight: 400; }
+  #model-groups summary, #model-profiles summary { display: flex; align-items: baseline; gap: 8px; }
+  #model-groups summary .empty, #model-profiles summary .empty { font-weight: 400; }
   #model-group-members { list-style: none; padding: 0; margin: 8px 0 0;
     display: flex; flex-direction: column; gap: 6px; }
   #model-group-members li.group-member { display: flex; align-items: center; gap: 8px;
@@ -421,7 +421,7 @@
     <p class="model-now" id="model-selection-now" aria-live="polite"></p>
     <div class="btns"><button class="primary" onclick="selectModels()">应用选择</button>
       <button onclick="refreshModels()">刷新目录</button><button onclick="reloadModels()">从磁盘重载</button></div>
-    <details id="model-groups">
+    <details id="model-groups" class="model-fold">
       <summary>新增 / 编辑模型组<span class="empty">成员从上到下即尝试顺序；每次调用最多实际尝试两个</span></summary>
       <p class="empty">只把可以接收相同上下文、能力适配的模型放进同一组；Agent 会跳过忙碌或冷却的成员。</p>
       <div class="model-grid">
@@ -433,22 +433,24 @@
       <p class="gm-count" id="model-group-count"></p>
       <div class="btns"><button id="model-group-save" class="primary" onclick="saveModelGroup()">保存模型组</button></div>
     </details>
-    <h3>新增 / 编辑接入</h3>
-    <label><span>接入配置（保存不会自动切换；选项后缀「含密钥」表示已存 Key）</span><select id="model-profile" onchange="fillModelProfile()"></select></label>
-    <p class="empty" id="model-profile-hint" aria-live="polite"></p>
-    <div class="model-grid">
-      <label><span>显示名称</span><input id="model-name" autocomplete="off" placeholder="例如：本地编码模型"></label>
-      <label><span>协议</span><select id="model-style"><option value="openai">OpenAI compatible</option><option value="anthropic">Anthropic compatible</option></select></label>
-    </div>
-    <label><span>Base URL（不含密钥、查询参数或片段）</span><input id="model-base" type="url" placeholder="http://localhost:11434/v1"></label>
-    <label><span>模型名 / Endpoint ID</span><input id="model-id" autocomplete="off" placeholder="供应商支持的模型标识"></label>
-    <label><span>执行决策（不影响聊天）</span><select id="model-execution-mode">
-      <option value="auto">自动（识别已验证的兼容地址）</option><option value="native">结构化流式</option><option value="legacy">兼容文本</option>
-    </select></label>
-    <label><span id="model-key-label">API Key（本地模型可留空）</span><input id="model-key" type="password" autocomplete="new-password"></label>
-    <label><input id="model-clear-key" type="checkbox"> 显式清除已有密钥（否则编辑留空保留原密钥）</label>
-    <div class="btns"><button class="primary" onclick="saveModelProfile()">保存接入</button>
-      <button onclick="closeModels()">关闭</button></div>
+    <details id="model-profiles" class="model-fold">
+      <summary>新增 / 编辑模型接入<span class="empty">单个模型的名称 / 协议 / 地址 / 密钥；可先建接入再放进组</span></summary>
+      <label><span>模型接入（保存不会自动切换；选项后缀「含密钥」表示已存 Key）</span><select id="model-profile" onchange="fillModelProfile()"></select></label>
+      <p class="empty" id="model-profile-hint" aria-live="polite"></p>
+      <div class="model-grid">
+        <label><span>显示名称</span><input id="model-name" autocomplete="off" placeholder="例如：本地编码模型"></label>
+        <label><span>协议</span><select id="model-style"><option value="openai">OpenAI compatible</option><option value="anthropic">Anthropic compatible</option></select></label>
+      </div>
+      <label><span>Base URL（不含密钥、查询参数或片段）</span><input id="model-base" type="url" placeholder="http://localhost:11434/v1"></label>
+      <label><span>模型名 / Endpoint ID</span><input id="model-id" autocomplete="off" placeholder="供应商支持的模型标识"></label>
+      <label><span>执行决策（不影响聊天）</span><select id="model-execution-mode">
+        <option value="auto">自动（识别已验证的兼容地址）</option><option value="native">结构化流式</option><option value="legacy">兼容文本</option>
+      </select></label>
+      <label><span id="model-key-label">API Key（本地模型可留空）</span><input id="model-key" type="password" autocomplete="new-password"></label>
+      <label><input id="model-clear-key" type="checkbox"> 显式清除已有密钥（否则编辑留空保留原密钥）</label>
+      <div class="btns"><button class="primary" onclick="saveModelProfile()">保存接入</button>
+        <button onclick="closeModels()">关闭</button></div>
+    </details>
   </div>
   <p class="empty" id="model-message" role="status" aria-live="polite"></p>
 </dialog>
@@ -1043,8 +1045,10 @@ function fillModelProfile() {
   const profile = modelCatalog?.profiles.find(row => row.id === identity);
   const hint = document.getElementById("model-profile-hint");
   if (hint) hint.textContent = profile
-    ? `正在编辑已有接入「${profile.name}」——保存将覆盖它；要新增请先选「＋ 新增接入…」`
+    ? `正在编辑已有接入「${profile.name}」——保存将覆盖它；要新增请先选「＋ 新增模型接入…」`
     : "当前为新增模式——保存将创建一个新接入";
+  const fold = document.getElementById("model-profiles");
+  if (fold && profile) fold.open = true;      // 编辑已有接入时自动展开（与模型组一致）
   document.getElementById("model-name").value = profile?.name || "";
   document.getElementById("model-style").value = profile?.api_style || "openai";
   document.getElementById("model-base").value = profile?.base_url || "";
@@ -1169,7 +1173,7 @@ function renderModels(state) {
     (options ? `<optgroup label="单个接入">${options}</optgroup>` : "");
   document.getElementById("model-main").innerHTML = '<option value="">— 选择主模型或模型组 —</option>' + targets;
   document.getElementById("model-fast").innerHTML = '<option value="">跟随主模型（未单独指定）</option>' + targets;
-  document.getElementById("model-profile").innerHTML = '<option value="">＋ 新增接入…</option>' + options;
+  document.getElementById("model-profile").innerHTML = '<option value="">＋ 新增模型接入…</option>' + options;
   document.getElementById("model-group").innerHTML = '<option value="">＋ 新建模型组…</option>' +
     groups.map(row => `<option value="${row.id}">${esc(row.name)}（${row.profile_ids.length} 个接入）</option>`).join("");
   document.getElementById("model-main").value = state.selection.main || "";
