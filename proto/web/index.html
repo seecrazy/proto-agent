@@ -212,7 +212,12 @@
   #fleet-bulk-status { white-space: pre-wrap; overflow-wrap: anywhere; }
   .fleet-empty #composer, .fleet-empty .card:not(.fleet-scope), .fleet-empty .agent-only { display: none !important; }
   #model-panel h2 { margin: 0; padding-right: 32px; }
-  #model-close { position: absolute; top: 12px; right: 12px; }
+  .panel-close { position: absolute; top: 12px; right: 12px; width: 30px; height: 30px; padding: 0;
+    font-size: 16px; line-height: 1; border: none; background: transparent; color: var(--dim);
+    cursor: pointer; border-radius: 6px; z-index: 2; }
+  .panel-close:hover { color: var(--text); background: var(--panel2); }
+  .agent-panel h2 { padding-right: 32px; }
+  dialog > form[method=dialog] { position: static; margin: 0; float: none; }
   #model-panel h3 { margin: 14px 0 8px; }
   #model-panel label, .agent-panel label { display: block; margin: 10px 0; }
   #model-panel label > span, .agent-panel label > span { display: block; color: var(--dim); margin-bottom: 5px; }
@@ -256,7 +261,7 @@
   #coord-detail > :not(pre) { flex-shrink: 0; }
   #coord-detail-content { min-height: 0; overflow: auto; }
   #company-panel { width: min(880px, calc(100vw - 24px)); overflow-wrap: anywhere; }
-  #company-panel > form[method=dialog] { float: right; margin-left: 8px; }
+  #company-panel > form[method=dialog] { position: static; margin: 0; float: none; }
   #company-panel h2 { margin: 0 0 6px; }
   #company-panel h3 { margin: 0 0 8px; }
   #company-panel .btns { flex-wrap: wrap; }
@@ -420,7 +425,7 @@
 <dialog id="model-panel" aria-labelledby="model-heading" onclose="clearModelSecret()">
   <div id="model-panel-heading">
     <h2 id="model-heading">模型与模型组</h2>
-    <button id="model-close" onclick="closeModels()" aria-label="关闭模型管理">×</button>
+    <button id="model-close" class="panel-close" onclick="closeModels()" aria-label="关闭模型管理">×</button>
   </div>
   <div id="model-scroll">
     <p class="empty">全舰队共享：主模型和快模型均可选择单个接入或模型组。在途请求不中断，下一次调用才应用改动。</p>
@@ -463,8 +468,7 @@
       <label><span id="model-key-label">API Key（本地模型可留空）</span><input id="model-key" type="password" autocomplete="new-password"></label>
       <label><input id="model-clear-key" type="checkbox"> 显式清除已有密钥（否则编辑留空保留原密钥）</label>
       <div class="btns"><button class="primary" onclick="saveModelProfile()">保存接入</button>
-        <button type="button" id="model-test-btn" onclick="testModelProfile()">测试连通</button>
-        <button onclick="closeModels()">关闭</button></div>
+        <button type="button" id="model-test-btn" onclick="testModelProfile()">测试连通</button></div>
       <div class="model-test" id="model-test-result" role="status" aria-live="polite"></div>
     </details>
   </div>
@@ -473,6 +477,7 @@
 
 <dialog id="agent-create-panel" class="agent-panel" aria-labelledby="agent-create-heading">
   <h2 id="agent-create-heading">新增 Agent</h2>
+  <button id="agent-create-cancel" class="panel-close" onclick="document.getElementById('agent-create-panel').close()" aria-label="关闭">×</button>
   <p class="empty">先点「预览」核对工作区、工具与额度边界，再创建。新建后即可对话和指派任务，后台自主工作默认关闭（需另行启用）。</p>
   <label><span>名称</span><input id="agent-create-name" maxlength="40" oninput="invalidateAgentPreview()"></label>
   <label><span>人设预设（可选）</span><select id="agent-create-template" onchange="setDraftTemplate()"></select></label>
@@ -481,27 +486,27 @@
   <label><span>主人优先级</span><input id="agent-create-priority" maxlength="2000" oninput="invalidateAgentPreview()"></label>
   <pre id="agent-create-preview" aria-live="polite">填写名称后，点击下方「预览」解锁创建按钮。</pre>
   <div class="btns"><button id="agent-preview-btn" onclick="previewAgent()">预览</button>
-    <button id="agent-create-save" class="primary" onclick="saveAgentDraft()" disabled title="请先点击「预览」核对边界后再创建">创建 Agent</button>
-    <button id="agent-create-cancel" onclick="document.getElementById('agent-create-panel').close()">关闭</button></div>
+    <button id="agent-create-save" class="primary" onclick="saveAgentDraft()" disabled title="请先点击「预览」核对边界后再创建">创建 Agent</button></div>
   <output id="agent-create-message" class="empty" aria-live="polite"></output>
 </dialog>
 
 <dialog id="agent-identity-panel" class="agent-panel" aria-labelledby="agent-identity-heading">
   <h2 id="agent-identity-heading">名称与 ID</h2>
+  <button class="panel-close" onclick="document.getElementById('agent-identity-panel').close()" aria-label="关闭">×</button>
   <p class="empty">Agent ID 不可修改。改名不影响人设、任务或数据。</p>
   <p id="agent-identity-lifecycle" class="empty" aria-live="polite"></p>
   <form onsubmit="saveAgentName(event)">
     <label><span>Agent ID</span><input id="agent-identity-id" dir="ltr" readonly></label>
     <label><span>显示名称</span><input id="agent-identity-name" required aria-describedby="agent-identity-hint"></label>
     <p id="agent-identity-hint" class="empty">去掉首尾空白后，需为 1–40 个字符。</p>
-    <div class="btns"><button id="agent-identity-save" class="primary" type="submit">保存名称</button>
-      <button type="button" onclick="document.getElementById('agent-identity-panel').close()">关闭</button></div>
+    <div class="btns"><button id="agent-identity-save" class="primary" type="submit">保存名称</button></div>
     <output id="agent-identity-message" class="empty" aria-live="polite"></output>
   </form>
 </dialog>
 
 <dialog id="autonomy-panel" class="agent-panel" aria-labelledby="autonomy-heading" onclose="autonomyEditor = null">
   <h2 id="autonomy-heading">自治设置</h2>
+  <button class="panel-close" onclick="document.getElementById('autonomy-panel').close()" aria-label="关闭">×</button>
   <p id="autonomy-current" class="empty"></p>
   <label><span>自治模式</span><select id="autonomy-mode">
     <option value="manual">仅指派（只执行主人明确指派）</option>
@@ -523,12 +528,11 @@
   </div>
   <p id="approval-quota-hint" class="empty" aria-live="polite"></p>
   <output id="approval-message" class="empty" aria-live="polite"></output>
-  <div class="btns dialog-footer"><button id="approval-save" class="primary" onclick="saveApprovalPolicy()" disabled>保存审批策略</button>
-    <button onclick="document.getElementById('autonomy-panel').close()">关闭</button></div>
+  <div class="btns dialog-footer"><button id="approval-save" class="primary" onclick="saveApprovalPolicy()" disabled>保存审批策略</button></div>
 </dialog>
 
 <dialog id="coord-detail" class="agent-panel" aria-labelledby="coord-detail-title">
-  <form method="dialog"><button>关闭</button></form>
+  <form method="dialog"><button class="panel-close" aria-label="关闭">×</button></form>
   <h2 id="coord-detail-title"></h2>
   <pre id="coord-detail-content"></pre>
   <div id="coord-plan-actions" hidden>
@@ -539,7 +543,7 @@
 </dialog>
 
 <dialog id="company-panel" class="agent-panel" aria-labelledby="company-panel-title">
-  <form method="dialog"><button>关闭</button></form>
+  <form method="dialog"><button class="panel-close" aria-label="关闭">×</button></form>
   <h2 id="company-panel-title">公司与组织</h2>
   <p class="empty">职位决定组织内能联系谁，不改变 Agent 的人设、自治、工具或审批权限。</p>
   <label><span>查看公司</span><select id="company-pick" onchange="switchCompany(this.value)" disabled><option value="">正在加载…</option></select></label>
