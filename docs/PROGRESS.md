@@ -2,6 +2,16 @@
 
 > 当前完整方案统一阅读 [DESIGN.md](DESIGN.md)。本文件只记录里程碑、实现状态与验证证据，不作为第二份设计。
 
+## M98 — 审批策略按安全等级可配：可见写自动通过 + 24h 额度，红线不动（2026-12-03，主人指示）
+
+- **背景**：主人问「自动执行模式下不支持设置自动通过所有审批么？权限按安全程度分几种然后可配」。原状只有 M32 的环境变量配额（`PROTO_AUTO_APPROVE_N`，默认 0）且仅对**自主**可见写生效；指派任务的每个可见写步骤仍逐条暂停等人。
+- **改动**：
+  1. **分级策略**（`proto/runtime/agent.py` `config/approval_policy`：`visible_write=ask|auto` + `daily_limit`，修订乐观锁 + owner_override 审计 + 重启持久化）：四级表——只读/草稿恒自动；工作区内写跟执行后端（沙盒自动/未隔离逐条/无后端拒绝，只读展示）；**可见写/对外动作可配**，`auto` 时自主与主人指派任务同等自动通过、消耗 24h 滚动配额（复用持久化 `AutoApproveQuota`，`daily_limit` 经 `set_max_actions` 即时同步）；**不可逆与 owner_only 永远人工**（§3.3 R7 红线，UI 锁定行明示）。兼容：`PROTO_AUTO_APPROVE_N>0` 老部署默认 `auto`。
+  2. **队列接入**（`proto/exec/approval.py`）：自动通过分支改为 `策略门 auto_policy() + 配额 try_consume()`，去掉仅限 `self_initiated` 的旧约束；审计 `path=approval_policy`。
+  3. **API 与 UI**（`proto/web/server.py`、`index.html`）：`GET/POST /api/agents/{id}/approvals`（401/400/409 语义与 autonomy 一致）；自治设置弹窗新增「审批与权限分级」区块（四级表 + 可见写下拉 + 每日额度输入 + 已用/剩余提示 + 红线说明），保存独立按钮与修订冲突自动重载。
+  4. **顺带真 bug**：遗留 `POST /api/quota` 原来重赋一个**不带 store 的新 `AutoApproveQuota`**——既不持久化、审批队列还持旧引用根本不生效；现改为落地策略与配额（持久化且立即对队列生效）。
+- **验证**：`tests/test_m98_approval_policy.py` 新增（默认 ask 入队 / auto 覆盖指派+自主 / owner_only 与不可逆永不自动且不耗配额 / 配额耗尽回落入队 / 校验与修订冲突 / 策略与配额重启持久 / API 全路径含遗留 /api/quota / 前端契约）；浏览器实测自治弹窗读取四级表→配置 auto+10→保存→提示与按钮状态正确，0 JS 报错并截图；全量 **1432 passed / 79 skipped / 0 failed**。
+
 ## M97 — 预置人设补全：单一来源、描述与目标、Web/向导共用（2026-12-03，主人指示补充）
 
 - **单一来源**（`proto/profile/personas.py`）：`PERSONA_PRESETS` 升级为结构化列表（`id/name/description/text/seed_goal/params`），原 5 个人设的 `text/params/seed_goal` 契约不变（存量 Agent 与 preview 映射不受影响），新增 4 个：**测试工程师**（先测试后实现，盯边界与回归）、**数据分析师**（小实验验证假设，警惕相关当因果）、**技术写作**（把复杂系统写成普通人能懂的文档）、**可靠性工程师**（消除单点，改动必有回滚）；`PERSONA_DEFAULTS` 改为派生，`persona_preset_view()` 供 API（不泄露 params，参数推荐仍只经 preview 下发）。

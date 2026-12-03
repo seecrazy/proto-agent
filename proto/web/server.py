@@ -59,6 +59,7 @@ _CONTROL_POST_RE = [
 ]
 _FLEET_MEMBER_RE = re.compile(r"^/api/agents/([A-Za-z0-9_-]+)/(select|pause|archive)$")
 _AUTONOMY_RE = re.compile(r"^/api/agents/([A-Za-z0-9_-]+)/autonomy$")
+_APPROVALS_RE = re.compile(r"^/api/agents/([A-Za-z0-9_-]+)/approvals$")
 _AGENT_NAME_RE = re.compile(r"^/api/agents/([A-Za-z0-9_-]+)/name$")
 _ACT_RE = re.compile(r"^/api/agents/([A-Za-z0-9_-]+)/act$")
 _RESUME_RE = re.compile(r"^/api/task/([A-Za-z0-9_-]+)/resume$")
@@ -187,6 +188,9 @@ class _Handler(BaseHTTPRequestHandler):
         autonomy = _AUTONOMY_RE.fullmatch(path)
         if autonomy:
             return self._autonomy(method, server.manager, autonomy.group(1))
+        approvals = _APPROVALS_RE.fullmatch(path)
+        if approvals:
+            return self._approvals(method, server.manager, approvals.group(1))
         if method == "GET" and path == "/api/agents":
             return self._json(200, server.manager.fleet_view())
         if method == "POST":
@@ -534,6 +538,26 @@ class _Handler(BaseHTTPRequestHandler):
                                           "budgets": _budget_view(agent),
                                           "tools": sorted(agent.tools.names())}})
 
+    def _approvals(self, method, manager, agent_id):
+        info = manager.info(agent_id)
+        agent = manager.get(agent_id)
+        if info is None or agent is None:
+            raise _HTTPError(404, "no_such_agent")
+        with manager.active_access(agent):
+            from proto.runtime.autonomy import AutonomyConflict
+            if method == "POST":
+                fields = self._body()
+                if (set(fields) - {"visible_write", "daily_limit", "expected_revision"}
+                        or not {"visible_write", "daily_limit"}.intersection(fields)):
+                    raise _HTTPError(400, "invalid_approval_fields")
+                try:
+                    agent.configure_approval_policy(**fields)
+                except AutonomyConflict as exc:
+                    raise _HTTPError(409, str(exc)) from exc
+                except ValueError as exc:
+                    raise _HTTPError(400, str(exc)) from exc
+            return self._json(200, agent.approval_policy_view())
+
     def _models(self, method, path, server):
         from proto.llm.catalog import ModelConfigError, ModelRevisionConflict
         catalog = server.manager.models
@@ -769,12 +793,15 @@ class _Handler(BaseHTTPRequestHandler):
             nid = agent.post_to_blackboard(self._body().get("text", ""))
             return self._json(200, {"id": nid})
         if path == "/api/quota" and method == "POST":
-            import os
+            # M32 遗留入口：保留兼容，改为同时落地策略配额（持久化且对队列生效）
             n = int(self._body().get("n", 0))
-            os.environ["PROTO_AUTO_APPROVE_N"] = str(n)
-            from proto.runtime.quota import AutoApproveQuota
-            agent.auto_quota = AutoApproveQuota(n) if n > 0 else None
-            return self._json(200, {"auto_approve_n": n})
+            agent.auto_quota.set_max_actions(n)
+            if n > 0 and agent._approval_policy.get("visible_write") != "auto":
+                agent.configure_approval_policy(visible_write="auto", daily_limit=n)
+            else:
+                agent.configure_approval_policy(daily_limit=n)
+            return self._json(200, {"auto_approve_n": n,
+                                    "policy": agent.approval_policy_view()["policy"]})
         if path == "/api/inbox" and method == "GET":
             return self._json(200, {"messages": agent.pop_inbox()})
 

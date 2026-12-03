@@ -275,6 +275,16 @@ class ProtoAgent:
         import os as _os
         _quota_n = int(_os.environ.get("PROTO_AUTO_APPROVE_N", "0"))
         self.auto_quota = AutoApproveQuota(_quota_n, store=store)
+        # M98 审批策略（按安全等级）：visible_write 可配自动通过，配额与策略同存。
+        # 兼容 M32：环境变量配额 >0 的老部署默认即 auto。
+        self._approval_policy_lock = threading.Lock()
+        _policy_doc = store.get("config", "approval_policy")
+        if _policy_doc is None:
+            self._approval_policy = {"schema_version": 1, "revision": 1,
+                                     "visible_write": "auto" if _quota_n > 0 else "ask",
+                                     "daily_limit": _quota_n}
+        else:
+            self._approval_policy = _policy_doc
         # M38 超时自主裁决的独立配额（与"提交即批"白名单分开记账）
         self.timeout_quota = AutoApproveQuota(
             int(_os.environ.get("PROTO_TIMEOUT_AUTO_N", "3")),
@@ -303,7 +313,8 @@ class ProtoAgent:
         self.workspace = ScratchWorkspace(self.data_dir / "ws", audit=self.spine)
         self.queue = ApprovalQueue(
             self.kernel, self.spine, damping=self.damping,
-            store=store, auto_quota=self.auto_quota)
+            store=store, auto_quota=self.auto_quota,
+            auto_policy=self._approval_auto_enabled)
         self.checkpoints = CheckpointStore(store)
         self.sessions = ExecutionSessions(store)
         self.code_workspace = self._build_projects_workspace()
@@ -470,6 +481,61 @@ class ProtoAgent:
                 self.spine.append(AuditEvent.OWNER_OVERRIDE,
                                   dict(updated.to_dict(), action="set_autonomy"))
             return self.autonomy_view()
+
+    def _approval_auto_enabled(self) -> bool:
+        return self._approval_policy.get("visible_write") == "auto"
+
+    def configure_approval_policy(self, *, visible_write=None, daily_limit=None,
+                                  expected_revision=None) -> dict:
+        """M98 审批策略（仅主人入口）：visible_write 选 ask/auto，daily_limit 同步 24h 配额。
+
+        分级红线不变：不可逆动作与 owner_only 工具永远人工批准（设计 §3.3 R7），
+        本策略只影响 visible_write（且必须留有配额）。"""
+        if visible_write is not None:
+            if visible_write not in ("ask", "auto"):
+                raise ValueError("invalid_approval_mode")
+        if daily_limit is not None:
+            if type(daily_limit) is not int or not 0 <= daily_limit <= 999:
+                raise ValueError("invalid_approval_limit")
+        if expected_revision is not None and type(expected_revision) is not int:
+            raise ValueError("invalid_approval_revision")
+        with self._approval_policy_lock:
+            policy = self._approval_policy
+            if expected_revision is not None and expected_revision != policy["revision"]:
+                raise AutonomyConflict("approval_revision_conflict")
+            updated = dict(policy,
+                           visible_write=visible_write or policy["visible_write"],
+                           daily_limit=daily_limit if daily_limit is not None else policy["daily_limit"])
+            if updated != policy or policy.get("revision", 0) == 0:
+                updated["revision"] = policy.get("revision", 0) + 1
+                self.spine.store.put("config", "approval_policy", updated)
+                self._approval_policy = updated
+                self.spine.append(AuditEvent.OWNER_OVERRIDE,
+                                  dict(updated, action="set_approval_policy"))
+            if daily_limit is not None:
+                self.auto_quota.set_max_actions(daily_limit)
+        return self.approval_policy_view()
+
+    def approval_policy_view(self) -> dict:
+        backend = self.code_workspace.execution_backend() if self.code_workspace else "none"
+        workspace_mode = ("auto（沙盒后端内自动放行）" if backend not in ("none", "subprocess")
+                          else "ask（本机无隔离后端，未隔离执行逐条批准）" if backend == "subprocess"
+                          else "ask（无执行后端，执行类动作直接拒绝）")
+        return {
+            "policy": dict(self._approval_policy),
+            "tiers": [
+                {"id": "read_draft", "label": "只读 / 草稿", "mode": "auto", "configurable": False},
+                {"id": "workspace_write", "label": "工作区内写", "mode": workspace_mode, "configurable": False},
+                {"id": "visible_write", "label": "可见写 / 对外动作", "mode": self._approval_policy["visible_write"],
+                 "configurable": True},
+                {"id": "irreversible", "label": "不可逆动作（删除/对外发布/权限变更）",
+                 "mode": "ask（永远人工批准，设计红线 R7）", "configurable": False},
+            ],
+            "quota": {"limit": self.auto_quota.max_actions,
+                      "remaining": self.auto_quota.remaining(),
+                      "window_s": int(self.auto_quota.window_s)},
+            "owner_only_note": "owner_only 工具（未隔离执行等）不受自动通过影响，永远人工批准。",
+        }
 
     def _on_task_completed(self, result) -> None:
         self.distiller.distill(result, domain="chat")

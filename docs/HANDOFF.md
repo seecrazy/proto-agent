@@ -4,7 +4,7 @@
 > 哪里可靠、哪里有坑、当前进行到哪。设计细节看 [DESIGN.md](DESIGN.md)，进度看
 > [PROGRESS.md](PROGRESS.md)，风险账本看 [DEBT.md](DEBT.md)；本文只讲「接手需要的操作事实」。
 >
-> 更新：2026-12-03（M97：预置人设扩到 9 个并单一来源化——含描述/预设目标/参数推荐，Web 面板与 CLI 向导共用；M96：模型面板供应商预设、`POST /api/models/test` 只读连通探针、403/401/404 透出 `provider_code` 与排查指引）。
+> 更新：2026-12-03（M98：审批策略按安全等级可配——自治弹窗内四级表，可见写可设自动通过+24h 额度；不可逆与 owner_only 永远人工；顺带修复遗留 /api/quota 不持久化不对队列生效的 bug）。
 >
 > **维护约定**：改了行为就同步改本文——修复清单补一行、边界变化改说法、完成的事项从
 > 「下一步」划掉；与 PROGRESS/DEBT 同一提交内更新，不留「下一轮再补文档」的欠账。
@@ -144,6 +144,7 @@ proto/
 | M95（2026-12-02） | 交叉检查打磨 8 项修复：伙伴视角刷新前恢复并隐藏 `.tech` 提示；参数名点击锁定/解锁生效；额度行内编辑防 8 秒轮询销毁、开放 `global_calls` 可改、支持 `0` 上限并去 repr；`force_act`/审批拒绝（防 `undefined`）/指派任务/交付项错误全量中文化与 `window.__EVT` 审计链中文化；空舰队态自动切舰队级页签、执行链不卡「同步中…」、模型面板不误报顶栏刷新失败；聊天超长前置拦截与失败还原输入框；表单回车 `event.submitter` 判空；`_stored_view` 补 `muted: False` |
 | M96（2026-12-03） | 模型接入防呆与可诊断性：Web 模型面板新增「供应商预设」快捷填充（复用 `client.PRESETS`，含智谱 Coding Plan Anthropic/OpenAI、智谱按量 PaaS、OpenAI、DeepSeek、Ollama）与「测试连通」按钮（`POST /api/models/test`，只读最小探针不写盘不触熔断不清空输入框密钥，给出 HTTP 状态/`provider_code`/目标 URL/针对性排查建议）；`CircuitBreaker` 与 `activity_reply` 对 403/401/404 透出 `provider_code` 并引导到模型面板测试连通 |
 | M97（2026-12-03） | 预置人设扩到 9 个（新增测试工程师/数据分析师/技术写作/可靠性工程师）并在 `personas.PERSONA_PRESETS` 单一来源化（id/name/description/text/seed_goal/params）；`GET /api/persona-presets` 供前端启动拉取，新建面板下拉带描述、选中显示人设全文+预设目标提示，右侧 chips tooltip 升级；CLI 向导同源并打印「描述｜预设目标」，自由填写改动态末项 |
+| M98（2026-12-03） | 审批策略按安全等级：`config/approval_policy`（visible_write=ask/auto + daily_limit，修订锁+审计），自治弹窗新增四级表（只读自动/工作区写跟后端/可见写可配/不可逆永远人工）；自动通过同时覆盖自主与指派任务、消耗 24h 配额、owner_only 与不可逆永不放行；`GET/POST /api/agents/{id}/approvals`；修复遗留 `/api/quota` 重赋对象导致不持久化且队列不生效的 bug |
 
 测试侧：`tests/conftest.py` 的能力探测与三个显式标记（requires_symlink / requires_posix_mode_bits / requires_auto_execution_backend）；进化沙盒机制用例用 `sandbox_test_backend()`，直调用例用 `subprocess_execution`。
 

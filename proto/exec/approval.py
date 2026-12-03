@@ -96,7 +96,8 @@ class _Pending:
 
 class ApprovalQueue:
     def __init__(self, kernel: Kernel, audit: AuditSpine, daily_cap: int = 5,
-                 damping=None, store: DocumentStore = None, auto_quota=None):
+                 damping=None, store: DocumentStore = None, auto_quota=None,
+                 auto_policy=None):
         self.kernel = kernel
         self._audit = audit
         self.daily_cap = daily_cap
@@ -105,6 +106,7 @@ class ApprovalQueue:
         self._decisions: Dict[str, ApprovalRecord] = {}
         self._store = store
         self.auto_quota = auto_quota
+        self.auto_policy = auto_policy   # M98：callable[bool]，主人审批策略是否放行 visible_write
         import threading as _th
         self._lock = _th.RLock()   # M50：链 submit 与主人 decide 并发安全
         self._today = time.strftime("%Y-%m-%d")
@@ -174,22 +176,26 @@ class ApprovalQueue:
             return Submission(None, True, approval=record)
         pid = uuid.uuid4().hex[:12]
         proposal.proposal_id = pid
-        if (proposal.self_initiated and decision.requires_human
+        if (decision.requires_human
                 and proposal.category is ActionCategory.VISIBLE_WRITE
                 and not proposal.owner_only
+                and self.auto_policy is not None and self.auto_policy()
                 and self.auto_quota is not None
                 and self.auto_quota.try_consume()):
+            # M98：主人策略 visible_write=auto 且 24h 配额有余——自主与指派任务的
+            # 可见写步骤都放行；owner_only 与不可逆永远不进这条路。
             record = ApprovalRecord(
                 proposal_id=pid, granted=True,
                 description=proposal.description, decided_at=time.time(),
-                reason="auto_quota")
+                reason="approval_policy")
             self._decisions[pid] = record
-            self._self_initiated_today += 1
+            if proposal.self_initiated:
+                self._self_initiated_today += 1
             self._audit.append(AuditEvent.APPROVAL, {
                 "description": proposal.description,
                 "category": proposal.category.value,
-                "self_initiated": True,
-                "path": "auto_quota",
+                "self_initiated": proposal.self_initiated,
+                "path": "approval_policy",
             })
             self._save()
             return Submission(pid, True, approval=record)

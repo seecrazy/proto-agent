@@ -499,13 +499,25 @@
   <label><span>自治模式</span><select id="autonomy-mode">
     <option value="manual">仅指派（只执行主人明确指派）</option>
     <option value="suggest">仅建议（不执行、不调用模型生成建议）</option>
-    <option value="auto">自动执行（仍受工作区、预算与现有审批限制）</option>
+    <option value="auto">自动执行（仍受工作区、预算与审批策略限制）</option>
   </select></label>
   <pre id="autonomy-scope"></pre>
   <div class="btns"><button id="autonomy-save" class="primary" onclick="saveAutonomy(true)" disabled>确认启用</button>
     <button id="autonomy-disable" onclick="saveAutonomy(false)" disabled>停用自治</button>
     <button onclick="document.getElementById('autonomy-panel').close()">关闭</button></div>
   <output id="autonomy-message" class="empty" aria-live="polite"></output>
+  <h3 style="margin:14px 0 4px">审批与权限分级</h3>
+  <div id="approval-tiers" class="empty"></div>
+  <div class="model-grid" style="margin-top:8px">
+    <label><span>可见写 / 对外动作</span><select id="approval-visible-write">
+      <option value="ask">逐条批准（默认，最稳）</option>
+      <option value="auto">自动通过（消耗每日额度）</option>
+    </select></label>
+    <label><span>每日自动通过额度（24h 滚动，0=不自动）</span><input id="approval-daily-limit" type="number" min="0" max="999" step="1"></label>
+  </div>
+  <p id="approval-quota-hint" class="empty" aria-live="polite"></p>
+  <div class="btns"><button id="approval-save" class="primary" onclick="saveApprovalPolicy()" disabled>保存审批策略</button></div>
+  <output id="approval-message" class="empty" aria-live="polite"></output>
 </dialog>
 
 <dialog id="coord-detail" class="agent-panel" aria-labelledby="coord-detail-title">
@@ -2408,6 +2420,10 @@ async function openAutonomy(id = document.getElementById("agent-select").value) 
   autonomyEditor = editor;
   for (const key of ["current", "scope"]) document.getElementById(`autonomy-${key}`).textContent = "";
   for (const key of ["save", "disable"]) document.getElementById(`autonomy-${key}`).disabled = true;
+  document.getElementById("approval-save").disabled = true;
+  document.getElementById("approval-tiers").textContent = "";
+  document.getElementById("approval-quota-hint").textContent = "";
+  document.getElementById("approval-message").textContent = "";
   message.textContent = "加载中…";
   if (!panel.open) panel.showModal();
   try {
@@ -2416,6 +2432,57 @@ async function openAutonomy(id = document.getElementById("agent-select").value) 
     renderAutonomy(result);
     message.textContent = "";
   } catch (e) { if (autonomyEditor === editor) message.textContent = "读取失败：" + e.message; }
+  try {
+    const view = await api("GET", `/api/agents/${encodeURIComponent(id)}/approvals`);
+    if (autonomyEditor !== editor) return;
+    renderApprovalPolicy(view);
+  } catch (e) {
+    if (autonomyEditor === editor) document.getElementById("approval-message").textContent = "审批策略读取失败：" + e.message;
+  }
+}
+function renderApprovalPolicy(view) {
+  const editor = autonomyEditor;
+  if (!editor) return;
+  editor.approval = view.policy;
+  const tiers = document.getElementById("approval-tiers");
+  tiers.textContent = view.tiers.map(tier =>
+    `${tier.configurable ? "⚙" : "🔒"} ${tier.label}：${tier.mode}${tier.configurable ? "（可配置）" : ""}`).join("\n");
+  document.getElementById("approval-visible-write").value = view.policy.visible_write;
+  document.getElementById("approval-daily-limit").value = view.policy.daily_limit;
+  const quota = view.quota;
+  document.getElementById("approval-quota-hint").textContent =
+    `额度：24h 内已用 ${Math.max(0, quota.limit - quota.remaining)}/${quota.limit}，剩 ${quota.remaining}。` +
+    `不可逆动作与 owner_only 工具（未隔离执行等）永远人工批准，不受此策略影响。`;
+  document.getElementById("approval-save").disabled = false;
+}
+async function saveApprovalPolicy() {
+  const editor = autonomyEditor;
+  if (!editor?.approval || editor.approvalBusy) return;
+  editor.approvalBusy = true;
+  const save = document.getElementById("approval-save");
+  const message = document.getElementById("approval-message");
+  save.disabled = true;
+  const visibleWrite = document.getElementById("approval-visible-write").value;
+  const limit = Math.max(0, Math.min(999, Math.round(Number(document.getElementById("approval-daily-limit").value) || 0)));
+  try {
+    const view = await api("POST", `/api/agents/${encodeURIComponent(editor.id)}/approvals`,
+      {visible_write: visibleWrite, daily_limit: limit, expected_revision: editor.approval.revision});
+    if (autonomyEditor !== editor) return;
+    renderApprovalPolicy(view);
+    message.textContent = "审批策略已保存。";
+  } catch (e) {
+    if (autonomyEditor !== editor) return;
+    if (e.message === "approval_revision_conflict") {
+      try {
+        const view = await api("GET", `/api/agents/${encodeURIComponent(editor.id)}/approvals`);
+        if (autonomyEditor === editor) renderApprovalPolicy(view);
+      } catch (_) {}
+      message.textContent = "策略已被更新，请核对当前值后再提交。";
+    } else {
+      message.textContent = "保存失败：" + e.message;
+      save.disabled = false;
+    }
+  } finally { editor.approvalBusy = false; }
 }
 async function saveAutonomy(enabled) {
   const editor = autonomyEditor;
