@@ -2,6 +2,14 @@
 
 > 当前完整方案统一阅读 [DESIGN.md](DESIGN.md)。本文件只记录里程碑、实现状态与验证证据，不作为第二份设计。
 
+## M99 — 同密钥按 Agent 并行可配（2026-12-03，主人指示：提示风险即可）
+
+- **改动**：
+  1. **并行 lane**（`proto/runtime/model_pressure.py`）：新增 `parallel_per_agent` 开关（coordination sqlite `model_pressure_config` 持久，默认关，重启保持）。开启后 `admit()/snapshot()` 的在途单飞 lane 键加 `agent scope`（`agent.py` 两处调用传 `scope=self.fleet_id`）——**各 Agent 同密钥可并行、同一 Agent 内（含主/快模型同 Key）仍串行**；关闭即恢复全舰队同凭据单飞。
+  2. **红线不动**：限流退避（429/Retry-After）与额度隔离的冷却表**仍按凭据全舰队共享**——并行只放宽“在途”，不绕开供应方按账号的限流与额度状态；熔断器本就按 Agent 独立。
+  3. **API 与 UI**（`proto/web/server.py`、`index.html`）：`GET /api/models` 附 `pressure.parallel_per_agent`；`POST /api/models/pressure {enabled}` 切换（bool 严格校验、需令牌）；模型面板顶部新增「同一密钥按 Agent 并行调用」开关，附风险提示（同 Key 并发上升易触发 429/并发报错、额度消耗更快；冷却与舰队总额度仍共享）。
+- **验证**：`tests/test_m99_model_parallel.py` 新增（默认跨 Agent 单飞 / 开启后分 lane 且同 Agent 仍串行 / 无 scope 保持原语义 / 限流冷却并行下仍共享拦截 / 开关持久化 / 非法值拒绝 / API 401·400·切换·重启保持 / 前端契约）；浏览器实测模型面板开关默认关→开启→刷新页面保持，0 JS 报错并截图；全量 **1440 passed / 79 skipped / 0 failed**（一次因命令超时被移入后台的全程运行出现成片 socket 断连，单文件复跑与随后完整重跑均全绿，判定为环境抖动非回归）。
+
 ## M98 — 审批策略按安全等级可配：可见写自动通过 + 24h 额度，红线不动（2026-12-03，主人指示）
 
 - **背景**：主人问「自动执行模式下不支持设置自动通过所有审批么？权限按安全程度分几种然后可配」。原状只有 M32 的环境变量配额（`PROTO_AUTO_APPROVE_N`，默认 0）且仅对**自主**可见写生效；指派任务的每个可见写步骤仍逐条暂停等人。

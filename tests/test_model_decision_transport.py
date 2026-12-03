@@ -329,9 +329,9 @@ def test_group_stream_fallback_is_bounded_and_diagnostics_are_private(wire, tmp_
     priorities = []
 
     @contextmanager
-    def trace_admission(route, *, origin, foreground):
+    def trace_admission(route, *, origin, foreground, scope=None):
         priorities.append(foreground)
-        with admission(route, origin=origin, foreground=foreground):
+        with admission(route, origin=origin, foreground=foreground, scope=scope):
             yield
 
     monkeypatch.setattr(fleet.runs.model_pressure, "admit", trace_admission)

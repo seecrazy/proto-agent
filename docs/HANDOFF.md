@@ -4,7 +4,7 @@
 > 哪里可靠、哪里有坑、当前进行到哪。设计细节看 [DESIGN.md](DESIGN.md)，进度看
 > [PROGRESS.md](PROGRESS.md)，风险账本看 [DEBT.md](DEBT.md)；本文只讲「接手需要的操作事实」。
 >
-> 更新：2026-12-03（M98：审批策略按安全等级可配——自治弹窗内四级表，可见写可设自动通过+24h 额度；不可逆与 owner_only 永远人工；顺带修复遗留 /api/quota 不持久化不对队列生效的 bug）。
+> 更新：2026-12-03（M99：模型面板可配「同一密钥按 Agent 并行」——各 Agent 独立在途单飞，限流/额度冷却仍按凭据共享，含风险提示；M98：审批策略按安全等级可配；M96/M97 见修复清单）。
 >
 > **维护约定**：改了行为就同步改本文——修复清单补一行、边界变化改说法、完成的事项从
 > 「下一步」划掉；与 PROGRESS/DEBT 同一提交内更新，不留「下一轮再补文档」的欠账。
@@ -145,6 +145,7 @@ proto/
 | M96（2026-12-03） | 模型接入防呆与可诊断性：Web 模型面板新增「供应商预设」快捷填充（复用 `client.PRESETS`，含智谱 Coding Plan Anthropic/OpenAI、智谱按量 PaaS、OpenAI、DeepSeek、Ollama）与「测试连通」按钮（`POST /api/models/test`，只读最小探针不写盘不触熔断不清空输入框密钥，给出 HTTP 状态/`provider_code`/目标 URL/针对性排查建议）；`CircuitBreaker` 与 `activity_reply` 对 403/401/404 透出 `provider_code` 并引导到模型面板测试连通 |
 | M97（2026-12-03） | 预置人设扩到 9 个（新增测试工程师/数据分析师/技术写作/可靠性工程师）并在 `personas.PERSONA_PRESETS` 单一来源化（id/name/description/text/seed_goal/params）；`GET /api/persona-presets` 供前端启动拉取，新建面板下拉带描述、选中显示人设全文+预设目标提示，右侧 chips tooltip 升级；CLI 向导同源并打印「描述｜预设目标」，自由填写改动态末项 |
 | M98（2026-12-03） | 审批策略按安全等级：`config/approval_policy`（visible_write=ask/auto + daily_limit，修订锁+审计），自治弹窗新增四级表（只读自动/工作区写跟后端/可见写可配/不可逆永远人工）；自动通过同时覆盖自主与指派任务、消耗 24h 配额、owner_only 与不可逆永不放行；`GET/POST /api/agents/{id}/approvals`；修复遗留 `/api/quota` 重赋对象导致不持久化且队列不生效的 bug |
+| M99（2026-12-03） | 同密钥按 Agent 并行：`ModelPressure` 增加 `parallel_per_agent` 开关（sqlite `model_pressure_config` 持久，默认关）；开启后在途单飞 lane 键加 agent scope——各 Agent 同 Key 可并行、同 Agent 内仍串行，`admit/snapshot` 带 `scope=fleet_id`；**限流/额度冷却表仍按凭据全舰队共享**（并行不绕开 429/额度隔离）；`GET /api/models` 附 `pressure` 状态、`POST /api/models/pressure {enabled}` 切换；模型面板新增开关与风险提示（并发上升易触发限流、额度消耗更快） |
 
 测试侧：`tests/conftest.py` 的能力探测与三个显式标记（requires_symlink / requires_posix_mode_bits / requires_auto_execution_backend）；进化沙盒机制用例用 `sandbox_test_backend()`，直调用例用 `subprocess_execution`。
 

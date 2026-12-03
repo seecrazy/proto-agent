@@ -180,7 +180,7 @@ class _Handler(BaseHTTPRequestHandler):
         server: ProtoWebServer = self.server
         path, query = parsed.path, parse_qs(parsed.query)
         if path in {"/api/models", "/api/models/groups", "/api/models/select",
-                    "/api/models/reload", "/api/models/test"}:
+                    "/api/models/reload", "/api/models/test", "/api/models/pressure"}:
             return self._models(method, path, server)
         if method == "GET" and path == "/api/persona-presets":
             from proto.profile.personas import persona_preset_view
@@ -562,9 +562,19 @@ class _Handler(BaseHTTPRequestHandler):
         from proto.llm.catalog import ModelConfigError, ModelRevisionConflict
         catalog = server.manager.models
         if method == "GET" and path == "/api/models":
-            return self._json(200, catalog.view())
+            view = catalog.view()
+            view["pressure"] = {"parallel_per_agent": server.manager.runs.model_pressure.parallel_per_agent()}
+            return self._json(200, view)
         if method != "POST":
             return self._json(405, {"error": "method_not_allowed"})
+        if path == "/api/models/pressure":
+            fields = self._body()
+            if set(fields) != {"enabled"} or type(fields["enabled"]) is not bool:
+                return self._json(400, {"error": "invalid_parallel_fields"})
+            server.manager.runs.model_pressure.set_parallel_per_agent(fields["enabled"])
+            view = catalog.view()
+            view["pressure"] = {"parallel_per_agent": fields["enabled"]}
+            return self._json(200, view)
         body = self._body()
         expected = body.get("expected_revision")
         try:

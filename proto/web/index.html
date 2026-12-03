@@ -235,6 +235,9 @@
   .model-test:empty { display: none; }
   .model-test.ok { border-color: var(--good); color: var(--good); }
   .model-test.err { border-color: var(--bad); color: var(--text); }
+  .model-parallel-row { display: block; margin: 10px 0; padding: 8px 10px; border: 1px solid var(--border);
+    border-radius: 6px; background: var(--panel2); font-size: 12px; }
+  .model-parallel-row .empty { display: block; margin-top: 4px; color: var(--warn); }
   .agent-panel output, .agent-panel pre { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
   .agent-panel pre { font: inherit; padding: 8px; background: var(--panel2); border-radius: 6px; }
   .coord-form { display: grid; gap: 8px; margin: 8px 0; }
@@ -420,6 +423,9 @@
   </div>
   <div id="model-scroll">
     <p class="empty">全舰队共享：主模型和快模型均可选择单个接入或模型组。在途请求不中断，下一次调用才应用改动。</p>
+    <label class="model-parallel-row"><input type="checkbox" id="model-parallel" onchange="saveModelPressure()">
+      同一密钥按 Agent 并行调用（各 Agent 独立在途，互不排队）
+      <span class="empty">风险提示：同一把 Key 的并发上升，更容易触发供应商限流（429）或并发报错，额度消耗更快；限流/额度冷却与舰队总额度仍按凭据全舰队共享，熔断仍按 Agent 独立。</span></label>
     <div class="model-grid">
       <label><span>主模型（对话/归因/执行决策）</span><select id="model-main" aria-label="主模型"></select></label>
       <label><span>快模型（抽取/反思/规划）</span><select id="model-fast" aria-label="快模型"></select></label>
@@ -1242,6 +1248,8 @@ function renderModels(state) {
   document.getElementById("model-fast").value = state.selection.fast || "";
   document.getElementById("model-profile").value = state.profiles.some(row => row.id === previous) ? previous : "";
   document.getElementById("model-group").value = groups.some(row => row.id === previousGroup) ? previousGroup : "";
+  const parallelBox = document.getElementById("model-parallel");
+  if (parallelBox) parallelBox.checked = !!(state.pressure && state.pressure.parallel_per_agent);
   renderModelPresets(state.presets);
   renderModelSelectionNow(state);
   fillModelProfile();
@@ -1374,6 +1382,12 @@ async function selectModels() {
 async function reloadModels() {
   if (!modelCatalog) return;
   await modelAction(() => api("POST", "/api/models/reload", {expected_revision: modelCatalog.revision}), "已从 llm_models.json 重载，下一次调用生效");
+}
+async function saveModelPressure() {
+  const box = document.getElementById("model-parallel");
+  if (!box || modelBusy) return;
+  await modelAction(() => api("POST", "/api/models/pressure", {enabled: box.checked}),
+    box.checked ? "已开启同密钥按 Agent 并行（注意限流风险）" : "已恢复同密钥全舰队单飞（默认）");
 }
 
 function addMsg(text, who, opts = {}) {

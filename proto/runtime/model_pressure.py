@@ -45,30 +45,65 @@ class ModelPressure:
         self._condition = threading.Condition()
         self._inflight = set()
         self._front = Counter()
+        self._parallel_per_agent = self._load_parallel_config()
+
+    def _load_parallel_config(self) -> bool:
+        """M99：同密钥按 Agent 并行（默认关）。只放宽在途单飞；冷却表仍按凭据共享。"""
+        if self.database is None:
+            return False
+        with self.database.connect(write=True) as connection:
+            connection.execute("""CREATE TABLE IF NOT EXISTS model_pressure_config (
+                singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+                parallel_per_agent INTEGER NOT NULL DEFAULT 0)""")
+            row = connection.execute(
+                "SELECT parallel_per_agent FROM model_pressure_config WHERE singleton = 1").fetchone()
+            if row is None:
+                connection.execute("INSERT INTO model_pressure_config VALUES (1, 0)")
+                return False
+            return bool(row["parallel_per_agent"])
+
+    def parallel_per_agent(self) -> bool:
+        return self._parallel_per_agent
+
+    def set_parallel_per_agent(self, enabled: bool) -> None:
+        if type(enabled) is not bool:
+            raise ValueError("enabled_must_be_boolean")
+        self._parallel_per_agent = enabled
+        if self.database is not None:
+            with self.database.connect(write=True) as connection:
+                connection.execute(
+                    "UPDATE model_pressure_config SET parallel_per_agent = ? WHERE singleton = 1",
+                    (1 if enabled else 0,))
+
+    def _lane_keys(self, route, origin, scope):
+        keys = (route, origin) if origin else (route,)
+        if self._parallel_per_agent and scope:
+            keys = tuple(f"{scope}\x00{key}" for key in keys)
+        return keys
 
     def _retry_at(self, route, origin):
         with self.database.connect() as connection:
             return connection.execute("SELECT coalesce(max(retry_at), 0) FROM model_pressure WHERE route IN (?, ?)",
                                       (route, origin)).fetchone()[0]
 
-    def snapshot(self, route, *, origin=None):
+    def snapshot(self, route, *, origin=None, scope=None):
         if route:
-            keys = (route, origin) if origin else (route,)
+            retry_at = self._retry_at(route, origin)
             with self._condition:
-                retry_at = self._retry_at(route, origin)
                 if retry_at > self.now():
                     return {"state": "cooldown", "waiting": True,
                             "reason": cooldown_reason(retry_at, self.now()), "retry_at": retry_at}
-                if any(key in self._inflight or self._front.get(key) for key in keys):
+                if any(key in self._inflight or self._front.get(key)
+                       for key in self._lane_keys(route, origin, scope)):
                     return {"state": "busy", "waiting": True, "reason": "model_route_busy", "retry_at": None}
         return None
 
     @contextmanager
-    def admit(self, route, *, origin=None, foreground=False):
+    def admit(self, route, *, origin=None, foreground=False, scope=None):
         if not route:
             yield
             return
-        keys = (route, origin) if origin else (route,)
+        keys = self._lane_keys(route, origin, scope)
         with self._condition:
             if foreground:
                 self._front.update(keys)

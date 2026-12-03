@@ -768,7 +768,7 @@ class ProtoAgent:
             if breaker.snapshot()["waiting"]:
                 raise LLMError("circuit_breaker_open")
             route = getattr(client, "pressure_key", None)
-            with pressure.admit(route, foreground=foreground):
+            with pressure.admit(route, foreground=foreground, scope=self.fleet_id):
                 attempt_event = partial(model_event, profile_id=profile_id, attempt=1)
                 return self._model_request(client, breaker, pressure, route, system, user, pool, attempt_event,
                                            decision=decision)
@@ -797,7 +797,8 @@ class ProtoAgent:
                 continue
             route = client.pressure_key
             try:
-                with pressure.admit(route, origin=client.pressure_origin, foreground=foreground):
+                with pressure.admit(route, origin=client.pressure_origin, foreground=foreground,
+                                    scope=self.fleet_id):
                     attempt_event = partial(candidate_event, attempt=sent_failures + 1)
                     return self._model_request(client, breaker, pressure, route, system, user, pool, attempt_event,
                                                grouped=True, decision=decision)
