@@ -146,6 +146,7 @@ proto/
 | M97（2026-12-03） | 预置人设扩到 9 个（新增测试工程师/数据分析师/技术写作/可靠性工程师）并在 `personas.PERSONA_PRESETS` 单一来源化（id/name/description/text/seed_goal/params）；`GET /api/persona-presets` 供前端启动拉取，新建面板下拉带描述、选中显示人设全文+预设目标提示，右侧 chips tooltip 升级；CLI 向导同源并打印「描述｜预设目标」，自由填写改动态末项 |
 | M98（2026-12-03） | 审批策略按安全等级：`config/approval_policy`（visible_write=ask/auto + daily_limit，修订锁+审计），自治弹窗新增四级表（只读自动/工作区写跟后端/可见写可配/不可逆永远人工）；自动通过同时覆盖自主与指派任务、消耗 24h 配额、owner_only 与不可逆永不放行；`GET/POST /api/agents/{id}/approvals`；修复遗留 `/api/quota` 重赋对象导致不持久化且队列不生效的 bug |
 | M99（2026-12-03） | 同密钥按 Agent 并行：`ModelPressure` 增加 `parallel_per_agent` 开关（sqlite `model_pressure_config` 持久，默认关）；开启后在途单飞 lane 键加 agent scope——各 Agent 同 Key 可并行、同 Agent 内仍串行，`admit/snapshot` 带 `scope=fleet_id`；**限流/额度冷却表仍按凭据全舰队共享**（并行不绕开 429/额度隔离）；`GET /api/models` 附 `pressure` 状态、`POST /api/models/pressure {enabled}` 切换；模型面板新增开关与风险提示（并发上升易触发限流、额度消耗更快） |
+| UI 补（2026-12-03） | 自治设置弹窗：「关闭」按钮从自治模式操作行移到底部操作行（与「保存审批策略」同排，加分隔线）——加入审批分级区块后不再夹在中间（主人指出） |
 
 测试侧：`tests/conftest.py` 的能力探测与三个显式标记（requires_symlink / requires_posix_mode_bits / requires_auto_execution_backend）；进化沙盒机制用例用 `sandbox_test_backend()`，直调用例用 `subprocess_execution`。
 

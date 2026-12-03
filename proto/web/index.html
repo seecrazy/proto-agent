@@ -240,6 +240,7 @@
   .model-parallel-row .empty { display: block; margin-top: 4px; color: var(--warn); }
   .agent-panel output, .agent-panel pre { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
   .agent-panel pre { font: inherit; padding: 8px; background: var(--panel2); border-radius: 6px; }
+  .agent-panel .btns.dialog-footer { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
   .coord-form { display: grid; gap: 8px; margin: 8px 0; }
   .coord-form label { display: grid; gap: 4px; color: var(--dim); font-size: 12px; }
   .coord-form input, .coord-form textarea, .coord-form select, #delivery-select { width: 100%; min-width: 0;
@@ -509,8 +510,7 @@
   </select></label>
   <pre id="autonomy-scope"></pre>
   <div class="btns"><button id="autonomy-save" class="primary" onclick="saveAutonomy(true)" disabled>确认启用</button>
-    <button id="autonomy-disable" onclick="saveAutonomy(false)" disabled>停用自治</button>
-    <button onclick="document.getElementById('autonomy-panel').close()">关闭</button></div>
+    <button id="autonomy-disable" onclick="saveAutonomy(false)" disabled>停用自治</button></div>
   <output id="autonomy-message" class="empty" aria-live="polite"></output>
   <h3 style="margin:14px 0 4px">审批与权限分级</h3>
   <div id="approval-tiers" class="empty"></div>
@@ -522,8 +522,9 @@
     <label><span>每日自动通过额度（24h 滚动，0=不自动）</span><input id="approval-daily-limit" type="number" min="0" max="999" step="1"></label>
   </div>
   <p id="approval-quota-hint" class="empty" aria-live="polite"></p>
-  <div class="btns"><button id="approval-save" class="primary" onclick="saveApprovalPolicy()" disabled>保存审批策略</button></div>
   <output id="approval-message" class="empty" aria-live="polite"></output>
+  <div class="btns dialog-footer"><button id="approval-save" class="primary" onclick="saveApprovalPolicy()" disabled>保存审批策略</button>
+    <button onclick="document.getElementById('autonomy-panel').close()">关闭</button></div>
 </dialog>
 
 <dialog id="coord-detail" class="agent-panel" aria-labelledby="coord-detail-title">
