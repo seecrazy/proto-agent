@@ -2,6 +2,13 @@
 
 > 当前完整方案统一阅读 [DESIGN.md](DESIGN.md)。本文件只记录里程碑、实现状态与验证证据，不作为第二份设计。
 
+## M97 — 预置人设补全：单一来源、描述与目标、Web/向导共用（2026-12-03，主人指示补充）
+
+- **单一来源**（`proto/profile/personas.py`）：`PERSONA_PRESETS` 升级为结构化列表（`id/name/description/text/seed_goal/params`），原 5 个人设的 `text/params/seed_goal` 契约不变（存量 Agent 与 preview 映射不受影响），新增 4 个：**测试工程师**（先测试后实现，盯边界与回归）、**数据分析师**（小实验验证假设，警惕相关当因果）、**技术写作**（把复杂系统写成普通人能懂的文档）、**可靠性工程师**（消除单点，改动必有回滚）；`PERSONA_DEFAULTS` 改为派生，`persona_preset_view()` 供 API（不泄露 params，参数推荐仍只经 preview 下发）。
+- **Web**（`proto/web/server.py`、`proto/web/index.html`）：新增 `GET /api/persona-presets`；前端不再硬编码预设元组，启动时从 API 拉取——右侧「人设」预设 chips 悬浮提示升级为「描述 + 人设全文 + 预设目标」，新建 Agent 面板的预设下拉选项显示「名称 · 描述」，选中预设后在下方常驻提示行展示人设全文与预设目标（注明创建后自动播种为长期目标），切回自由描述即清空；预览面板原本就会展示将应用的参数与目标。
+- **CLI 向导**（`proto/deploy.py`）：`PERSONA_PRESETS` 元组与 `PERSONA_PRESET_META` 改由 personas 派生；人设步骤每个预设额外打印「描述｜预设目标」暗色行，「其他（自由填写）」改为动态末项（不再是写死的 6）。
+- **验证**：`tests/test_m15c_wizard.py` 自由输入用动态末项并新增向导输出含全部描述/目标的回归；`tests/test_m65_agent_lifecycle.py` 新增 `TestPersonaPresets`（预设完整性/唯一性/参数白名单与取值边界、`PERSONA_DEFAULTS` 覆盖、view 不泄 params、preview 应用新预设推荐、API 视图、前端契约）；真机浏览器实测 9 个 chips、下拉带描述、选中提示与预览目标/参数、切自由描述清空，0 JS 报错并截图；全量 **1424 passed / 79 skipped / 0 failed**。
+
 ## M96 — 模型接入防呆与可诊断性补齐：供应商预设、「测试连通」探针与 403/401/404 错误码透出（2026-12-03，主人实测踩坑后即补）
 
 - **背景**：主人在 Web 模型面板手工配置智谱时因界面无预设猜填 `OpenAI compatible + https://open.bigmodel.cn/api/v1`，保存时无连通校验静默成功，聊天后只报笼统的「模型端拒绝请求（403）」且未透出 `model_access_denied` 与排查指向。

@@ -181,6 +181,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path in {"/api/models", "/api/models/groups", "/api/models/select",
                     "/api/models/reload", "/api/models/test"}:
             return self._models(method, path, server)
+        if method == "GET" and path == "/api/persona-presets":
+            from proto.profile.personas import persona_preset_view
+            return self._json(200, {"presets": persona_preset_view()})
         autonomy = _AUTONOMY_RE.fullmatch(path)
         if autonomy:
             return self._autonomy(method, server.manager, autonomy.group(1))

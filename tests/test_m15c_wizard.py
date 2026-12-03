@@ -42,10 +42,26 @@ def test_forward_flow_with_persona_preset_number():
 
 
 def test_persona_other_free_input():
-    rec = RecordingAsk(answers=["3", "6", "优雅的函数式编程布道者", "", ""],
+    free_option = str(len(PERSONA_PRESETS) + 1)          # 末项恒为“其他（自由填写）”
+    rec = RecordingAsk(answers=["3", free_option, "优雅的函数式编程布道者", "", ""],
                        secure_answers=[""])
     values = run_wizard(ask=rec.ask, secure_ask=rec.secure_ask)  # 离线模式
     assert values["persona"] == "优雅的函数式编程布道者"
+
+
+def test_wizard_presets_come_from_single_source_with_descriptions(capsys):
+    from proto.deploy import PERSONA_PRESET_META
+    from proto.profile.personas import PERSONA_PRESETS as runtime_presets
+
+    assert len(PERSONA_PRESETS) == len(runtime_presets) >= 9
+    assert PERSONA_PRESETS[0][1] == runtime_presets[0]["text"]
+    rec = RecordingAsk(answers=["3", "", "", ""], secure_answers=[""])
+    run_wizard(ask=rec.ask, secure_ask=rec.secure_ask)   # 离线模式，人设回车跳过
+    captured = capsys.readouterr().out
+    for preset in runtime_presets:
+        assert preset["name"] in captured
+        assert preset["description"] in captured
+        assert preset["seed_goal"] in captured
 
 
 def test_api_key_never_echoed_only_masked(capsys):

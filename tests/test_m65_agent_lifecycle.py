@@ -1,6 +1,7 @@
 import json
 import shutil
 import subprocess
+import tempfile
 import threading
 import urllib.error
 import urllib.request
@@ -618,4 +619,63 @@ def test_console_agent_create_and_card_status_copy():
     assert "自治：${esc(autoText)}" in html
     assert "动态：${esc(actStatus)}" in html
     assert 'needsEnable ? "启用自治" : "自治设置"' in html
+
+
+class TestPersonaPresets:
+    """M97: 预置人设单一来源——描述/目标/参数齐备，Web 与向导共用。"""
+
+    def test_preset_rows_are_complete_and_unique(self):
+        from proto.profile.personas import PERSONA_DEFAULTS, PERSONA_PRESETS, persona_preset_view
+        import math
+
+        allowed_params = {"instincts.exploration", "instincts.risk_tolerance",
+                          "instincts.social_initiative", "instincts.perfectionism",
+                          "personality.rigor", "personality.proactiveness",
+                          "personality.directness", "personality.independence"}
+        ids, names, texts = set(), set(), set()
+        for preset in PERSONA_PRESETS:
+            for field in ("id", "name", "description", "text", "seed_goal", "params"):
+                assert isinstance(preset.get(field), str if field != "params" else dict) and preset[field]
+            assert preset["id"] not in ids and preset["name"] not in names and preset["text"] not in texts
+            ids.add(preset["id"]); names.add(preset["name"]); texts.add(preset["text"])
+            assert set(preset["params"]) <= allowed_params
+            assert all(type(v) in (int, float) and math.isfinite(v) and 0 <= v <= 1
+                       for v in preset["params"].values())
+            assert PERSONA_DEFAULTS[preset["text"]]["seed_goal"] == preset["seed_goal"]
+        assert len(PERSONA_PRESETS) >= 9
+        view = persona_preset_view()
+        assert len(view) == len(PERSONA_PRESETS)
+        assert all("params" not in row for row in view)      # 参数推荐只经 preview 下发
+
+    def test_preview_applies_new_preset_defaults(self):
+        from proto.fleet.manager import AgentManager
+        from proto.profile.personas import PERSONA_PRESETS
+        manager = AgentManager(tempfile.mkdtemp(prefix="m97_"))
+        preset = next(row for row in PERSONA_PRESETS if row["id"] == "qa-engineer")
+        preview = manager.preview(name="质检", persona=preset["text"])
+        assert preview["profile"]["defaults_status"] == "applied"
+        assert preview["profile"]["seed_goal"] == preset["seed_goal"]
+        assert preview["profile"]["params"] == preset["params"]
+
+    def test_api_serves_preset_view_without_params(self, tmp_path):
+        from tests.test_m66_fleet_runs import console, request
+        fleet = AgentManager(tmp_path)
+        with console(fleet) as server:
+            status, data = request(server, "/api/persona-presets")
+        assert status == 200
+        rows = data["presets"]
+        assert len(rows) >= 9
+        sample = next(row for row in rows if row["id"] == "software-expert")
+        assert sample["name"] == "软件专家" and sample["description"] and sample["seed_goal"]
+        assert all("params" not in row for row in rows)
+
+    def test_console_loads_presets_from_api_with_template_hint(self):
+        html = (Path(__file__).resolve().parents[1] / "proto/web/index.html").read_text(encoding="utf-8")
+        assert '"/api/persona-presets"' in html
+        assert 'id="agent-create-template-hint"' in html
+        assert "function fillPersonaTemplateOptions()" in html
+        assert "personaPresetByValue" in html
+        assert "const PERSONA_PRESETS = [" not in html      # 前端不再硬编码预设元组
+        assert "预设目标：${preset.seed_goal}" in html
+
 

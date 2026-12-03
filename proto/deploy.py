@@ -32,6 +32,10 @@ WIZARD_STEPS = ["provider", "api_key", "llm_detail", "token", "persona", "priori
 
 # 人设预设与 runtime/personas.py 保持单一来源
 from proto.profile.personas import PERSONA_DEFAULTS as _RUNTIME_PERSONAS
+from proto.profile.personas import PERSONA_PRESETS as _RUNTIME_PRESET_ROWS
+
+PERSONA_PRESETS = [(preset["name"], preset["text"]) for preset in _RUNTIME_PRESET_ROWS]
+PERSONA_PRESET_META = {preset["name"]: preset for preset in _RUNTIME_PRESET_ROWS}
 
 PRIORITY_EXAMPLES = [
     "补齐支付模块的单元测试",
@@ -180,18 +184,22 @@ def _run_step(step, pos, values, ask, secure_ask):
         return None
 
     if step == "persona":
+        free_option = len(PERSONA_PRESETS) + 1
         print()
-        print(step_ui(_pos_index[0], len(WIZARD_STEPS), "人设（数字选预设，或 6 自由填写；回车跳过）"))
+        print(step_ui(_pos_index[0], len(WIZARD_STEPS),
+                      f"人设（数字选预设，或 {free_option} 自由填写；回车跳过）"))
         for idx, (name, text) in enumerate(PERSONA_PRESETS, 1):
+            meta = PERSONA_PRESET_META.get(name, {})
             mark = " ←当前" if values["persona"] == text else ""
             print(f"  {idx}) {name}{mark}")
-        print("  6) 其他（自由填写）")
-        answer = ask("选择 [1-6]: ", "")
+            print(dim_text(f"     {meta.get('description', '')}｜预设目标：{meta.get('seed_goal', '')}"))
+        print(f"  {free_option}) 其他（自由填写）")
+        answer = ask(f"选择 [1-{free_option}]: ", "")
         if answer == "<":
             return "back"
         if answer.isdigit() and 1 <= int(answer) <= len(PERSONA_PRESETS):
             values["persona"] = PERSONA_PRESETS[int(answer) - 1][1]
-        elif answer == "6":
+        elif answer == str(free_option):
             free = ask("描述你的人设（一句话即可）: ", values["persona"])
             if free == "<":
                 return "back"

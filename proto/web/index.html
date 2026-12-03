@@ -469,6 +469,7 @@
   <p class="empty">先点「预览」核对工作区、工具与额度边界，再创建。新建后即可对话和指派任务，后台自主工作默认关闭（需另行启用）。</p>
   <label><span>名称</span><input id="agent-create-name" maxlength="40" oninput="invalidateAgentPreview()"></label>
   <label><span>人设预设（可选）</span><select id="agent-create-template" onchange="setDraftTemplate()"></select></label>
+  <p class="empty" id="agent-create-template-hint" aria-live="polite"></p>
   <label><span>人设</span><input id="agent-create-persona" maxlength="2000" oninput="invalidateAgentPreview()"></label>
   <label><span>主人优先级</span><input id="agent-create-priority" maxlength="2000" oninput="invalidateAgentPreview()"></label>
   <pre id="agent-create-preview" aria-live="polite">填写名称后，点击下方「预览」解锁创建按钮。</pre>
@@ -1987,13 +1988,8 @@ async function override(param, value) {
   addMsg(`主人覆写 ${r.param} → ${r.value}${r.clamped ? "（已截断到边界）" : ""}`, "system");
   refreshState();
 }
-const PERSONA_PRESETS = [
-  ["软件专家", "资深软件专家，重视工程质量与可验证性，喜欢把复杂问题拆解清楚"],
-  ["技术导师", "耐心的技术导师，善于把复杂概念讲得通俗易懂，重视学习者的理解节奏"],
-  ["安全研究员", "严谨的安全研究员，关注攻击面与缓解措施，对信任边界敏感"],
-  ["产品全栈", "产品型全栈工程师，关注用户体验与交付价值，反对过度设计"],
-  ["毒舌评审", "毒舌但公正的代码评审员，直言不讳但每句批评都给出依据"],
-];
+const PERSONA_PRESETS_FALLBACK = [];
+let PERSONA_PRESETS = PERSONA_PRESETS_FALLBACK;
 const AUTONOMY_LABELS = {manual: "仅指派", suggest: "仅建议", auto: "自动执行"};
 const AUTONOMY_BLOCKERS = {
   fleet_paused: "舰队已暂停", muted: "已静音", not_enabled: "待启用",
@@ -2007,18 +2003,31 @@ function profileLabel(profile) {
   if (profile?.defaults_status === "applied") return `已应用人设推荐 · 目标：${profile.seed_goal}`;
   return "使用通用人设 / 无额外推荐。";
 }
+function personaPresetByValue(value) {
+  return PERSONA_PRESETS.find(preset => preset.text === value) || null;
+}
 (function renderPersonaPresets() {
   const box = document.getElementById("persona-presets");
-  for (const [name, text] of PERSONA_PRESETS) {
-    const b = document.createElement("button");
-    b.textContent = name;
-    b.title = text;
-    b.onclick = async () => {
-      document.getElementById("persona-input").value = text;
-      await savePersona();
-    };
-    box.appendChild(b);
-  }
+  const draw = () => {
+    if (!box) return;
+    box.replaceChildren();
+    for (const preset of PERSONA_PRESETS) {
+      const b = document.createElement("button");
+      b.textContent = preset.name;
+      b.title = `${preset.description}\n人设：${preset.text}\n预设目标：${preset.seed_goal}`;
+      b.onclick = async () => {
+        document.getElementById("persona-input").value = preset.text;
+        await savePersona();
+      };
+      box.appendChild(b);
+    }
+  };
+  draw();
+  api("GET", "/api/persona-presets").then(response => {
+    PERSONA_PRESETS = Array.isArray(response?.presets) ? response.presets : [];
+    draw();
+    if (document.getElementById("agent-create-panel")?.open) fillPersonaTemplateOptions();
+  }).catch(() => { /* 预设拉取失败不阻塞自由填写人设 */ });
 })();
 async function savePersona() {
   const text = document.getElementById("persona-input").value.trim();
@@ -2292,9 +2301,7 @@ let draftAgent = null;
 let draftAppointment = null;
 function showCreateAgent(appointment = null) {
   draftAppointment = appointment;
-  const template = document.getElementById("agent-create-template");
-  template.replaceChildren(new Option("自由描述 / 通用人设", ""),
-    ...PERSONA_PRESETS.map(([name, text]) => new Option(name, text)));
+  fillPersonaTemplateOptions();
   for (const field of ["name", "persona", "priority"]) document.getElementById(`agent-create-${field}`).value = "";
   document.getElementById("agent-create-heading").textContent = appointment
     ? `为「${appointment.position.title}」新建 Agent` : "新增 Agent";
@@ -2303,8 +2310,22 @@ function showCreateAgent(appointment = null) {
   invalidateAgentPreview();
   document.getElementById("agent-create-panel").showModal();
 }
+function fillPersonaTemplateOptions() {
+  const template = document.getElementById("agent-create-template");
+  if (!template) return;
+  const previous = template.value;
+  template.replaceChildren(new Option("自由描述 / 通用人设", ""),
+    ...PERSONA_PRESETS.map(preset => new Option(`${preset.name} · ${preset.description}`, preset.text)));
+  template.value = [...template.options].some(option => option.value === previous) ? previous : "";
+}
 function setDraftTemplate() {
-  document.getElementById("agent-create-persona").value = document.getElementById("agent-create-template").value;
+  const value = document.getElementById("agent-create-template").value;
+  document.getElementById("agent-create-persona").value = value;
+  const hint = document.getElementById("agent-create-template-hint");
+  const preset = personaPresetByValue(value);
+  if (hint) hint.textContent = preset
+    ? `${preset.description}\n人设全文：${preset.text}\n预设目标：${preset.seed_goal}（创建后自动播种为长期目标）`
+    : "";
   invalidateAgentPreview();
 }
 function readDraftAgent() {
