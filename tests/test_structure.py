@@ -147,7 +147,7 @@ class TestRuntimeSplit:
     """M78 阶段 3：runtime 只留组合根；舰队/人设档案/协调存储各自成包，方向唯一。"""
 
     def test_runtime_keeps_composition_root_only(self, graph):
-        expected = {"agent", "autonomy", "dialogue", "model_pressure", "quota",
+        expected = {"agent", "autonomy", "dialogue", "model_pressure", "model_retry", "quota",
                     "study", "summaries", "timeout_policy"}
         actual = {m.split(".")[1] for m in graph if m.startswith("runtime.")}
         assert actual == expected, f"runtime 模块集变化: 新增={actual - expected}, 缺失={expected - actual}"

@@ -12,7 +12,6 @@ from proto.llm.breaker import describe_model_failure
 from proto.llm.client import AnthropicCompatClient, LLMError, OpenAICompatClient
 from proto.llm.decision import DECISION_NAME, parse_decision
 from proto.llm.errors import ModelRequestStopped, ModelResponseError
-from proto.fleet import runs as dispatcher
 from proto.fleet.activity import activity_reply
 from proto.fleet.manager import AgentManager
 from proto.system.execution_log import execution_logging
@@ -130,11 +129,6 @@ def test_native_stream_assembles_one_decision_and_reports_usage(wire, client_typ
 
 @pytest.mark.parametrize("response,reason", [
     (openai_decision(WRITE)[:-1], "model_stream_interrupted"),
-    ([openai_tool('{"tool":', name=DECISION_NAME), openai_delta({}, "tool_calls"), sse("[DONE]")],
-     "model_invalid_response"),
-    # 多交的那个决策（index=1）被丢掉；第一个的参数 {} 本身不是合法决策，所以仍然无效
-    ([openai_tool('{}', name=DECISION_NAME), openai_tool('{}', index=1), openai_delta({}, "tool_calls"),
-      sse("[DONE]")], "model_invalid_response"),
     ([openai_delta({}, "length"), sse("[DONE]")], "model_output_truncated"),
     ([sse({"error": {"type": "rate_limit_error", "message": "private"}})], "model_rate_limited"),
     ([sse({"error": {"type": "invalid_request_error", "code": "context_length_exceeded"}})], "model_context_limit"),
@@ -146,6 +140,22 @@ def test_incomplete_or_rejected_stream_never_yields_action(wire, response, reaso
         client.complete_decision(LOOP_SYSTEM, "task", first_event=lambda _: None, cancelled=lambda: "")
     assert describe_model_failure(error.value).reason == reason and client.last_usage is None
     assert "private" not in str(error.value)
+
+
+@pytest.mark.parametrize("response", [
+    # 参数截断成半截 JSON（finish 却说 tool_calls，不是 length）
+    lambda: [openai_tool('{"tool":', name=DECISION_NAME), openai_delta({}, "tool_calls"), sse("[DONE]")],
+    # 多交的那个决策（index=1）被丢；第一个的参数 {} 不是合法决策——无效但走软纠偏（M101）
+    lambda: [openai_tool('{}', name=DECISION_NAME), openai_tool('{}', index=1),
+             openai_delta({}, "tool_calls"), sse("[DONE]")],
+])
+def test_broken_decision_content_returns_raw_without_an_action(wire, response):
+    """M101 边界：内容偏差原文交回（循环软纠偏），且照样构造不出可执行动作。"""
+    wire.replies.append(response())
+    client = OpenAICompatClient(wire.url, execution_mode="native")
+    raw = client.complete_decision(LOOP_SYSTEM, "task", first_event=lambda _: None, cancelled=lambda: "")
+    with pytest.raises(ValueError):
+        parse_decision(raw)          # 无效决策进不了执行循环
 
 
 @pytest.mark.parametrize("mutate", [lambda frames: frames[1:], lambda frames: frames[:4] + frames[5:],
@@ -289,7 +299,6 @@ def test_legacy_prose_prefix_and_fences_preserve_exact_arguments():
 
 @pytest.mark.parametrize("first", [True, False])
 def test_interrupted_stream_resumes_same_run_without_repeating_tools(wire, tmp_path, monkeypatch, first):
-    monkeypatch.setattr(dispatcher, "_MODEL_RETRY_DELAYS", (0.0, 0.0, 0.0))
     partial = openai_decision(WRITE)[:-1]
     if first:
         wire.replies.extend([partial, openai_decision(WRITE)])
@@ -298,6 +307,7 @@ def test_interrupted_stream_resumes_same_run_without_repeating_tools(wire, tmp_p
     wire.replies.extend([openai_decision(DONE), plain(json.dumps(PASS))])
     client = OpenAICompatClient(wire.url, execution_mode="native")
     fleet, agent = member(tmp_path, client)
+    fleet.runs.retry_policy.configure(retry_interval_s=0)   # M100：节奏可配，等价旧 (0,0,0)，重启后仍生效
     before, _ = start_autonomous(fleet, agent)
     side_effects = tmp_path / "effects.txt"
     record_writes(agent, side_effects)
@@ -351,9 +361,9 @@ def test_group_stream_fallback_is_bounded_and_diagnostics_are_private(wire, tmp_
 
 
 def test_unknown_model_error_gets_one_safe_retry_and_separate_current_status(tmp_path, monkeypatch):
-    monkeypatch.setattr(dispatcher, "_MODEL_RETRY_DELAYS", (0.0, 0.0, 0.0))
     failure = LLMError("private fixture without a structured error")
     fleet, agent = member(tmp_path, Model([TimeoutError(), WRITE, failure, failure]))
+    fleet.runs.retry_policy.configure(retry_interval_s=0)   # M100：节奏可配，等价旧 (0,0,0)
     start_autonomous(fleet, agent)
     assert step(fleet)["status"] == "failed"
     original, _ = start_autonomous(fleet, agent)

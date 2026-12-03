@@ -361,8 +361,8 @@
   .model-now { margin: 2px 0 6px; padding: 7px 10px; border: 1px solid var(--border);
     border-left: 3px solid var(--accent); border-radius: 6px; background: var(--panel2);
     font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-  #model-groups summary, #model-profiles summary { display: flex; align-items: baseline; gap: 8px; }
-  #model-groups summary .empty, #model-profiles summary .empty { font-weight: 400; }
+  #model-retry summary, #model-groups summary, #model-profiles summary { display: flex; align-items: baseline; gap: 8px; }
+  #model-retry summary .empty, #model-groups summary .empty, #model-profiles summary .empty { font-weight: 400; }
   #model-group-members { list-style: none; padding: 0; margin: 8px 0 0;
     display: flex; flex-direction: column; gap: 6px; }
   #model-group-members li.group-member { display: flex; align-items: center; gap: 8px;
@@ -432,6 +432,17 @@
     <label class="model-parallel-row"><input type="checkbox" id="model-parallel" onchange="saveModelPressure()">
       同一密钥按 Agent 并行调用（各 Agent 独立在途，互不排队）
       <span class="empty">风险提示：同一把 Key 的并发上升，更容易触发供应商限流（429）或并发报错，额度消耗更快；限流/额度冷却与舰队总额度仍按凭据全舰队共享，熔断仍按 Agent 独立。</span></label>
+    <details id="model-retry" class="model-fold">
+      <summary>失败重试策略<span class="empty">模型调用失败后自动重试的节奏，全舰队共享</span></summary>
+      <p class="empty">供应方明示的恢复时刻（限流 Retry-After、额度重置）与本机熔断冷却生效期间，实际等待会比这里配置的间隔更长；原因不明的失败保守起见最多重试 1 次。</p>
+      <div class="model-grid">
+        <label><span>最多重试次数（0–50）</span><input id="model-retry-max" type="number" min="0" max="50" step="1" inputmode="numeric"></label>
+        <label><span>每次间隔（秒，0–3600）</span><input id="model-retry-interval" type="number" min="0" max="3600" step="1" inputmode="numeric"></label>
+      </div>
+      <label><span>全部失败后等待（秒，10–86400），到点自动重置重试次数并续跑原任务</span><input id="model-retry-wait" type="number" min="10" max="86400" step="1" inputmode="numeric"></label>
+      <p class="empty" id="model-retry-hint" aria-live="polite"></p>
+      <div class="btns"><button id="model-retry-save" class="primary" onclick="saveModelRetry()">保存重试策略</button></div>
+    </details>
     <div class="model-grid">
       <label><span>主模型（对话/归因/执行决策）</span><select id="model-main" aria-label="主模型"></select></label>
       <label><span>快模型（抽取/反思/规划）</span><select id="model-fast" aria-label="快模型"></select></label>
@@ -1255,6 +1266,7 @@ function renderModels(state) {
   document.getElementById("model-group").value = groups.some(row => row.id === previousGroup) ? previousGroup : "";
   const parallelBox = document.getElementById("model-parallel");
   if (parallelBox) parallelBox.checked = !!(state.pressure && state.pressure.parallel_per_agent);
+  renderRetryPolicy(state.retry_policy);
   renderModelPresets(state.presets);
   renderModelSelectionNow(state);
   fillModelProfile();
@@ -1393,6 +1405,48 @@ async function saveModelPressure() {
   if (!box || modelBusy) return;
   await modelAction(() => api("POST", "/api/models/pressure", {enabled: box.checked}),
     box.checked ? "已开启同密钥按 Agent 并行（注意限流风险）" : "已恢复同密钥全舰队单飞（默认）");
+}
+function renderRetryPolicy(retry) {
+  if (!retry) return;
+  // 正在输入的框不覆盖（8 秒轮询刷新会打断编辑）
+  const fields = [["model-retry-max", retry.max_retries], ["model-retry-interval", retry.retry_interval_s],
+    ["model-retry-wait", retry.exhausted_wait_s]];
+  for (const [identity, value] of fields) {
+    const input = document.getElementById(identity);
+    if (input && document.activeElement !== input) input.value = value;
+  }
+  const hint = document.getElementById("model-retry-hint");
+  if (hint) {
+    const wait = seconds => seconds === 0 ? "0 秒"
+      : seconds % 3600 === 0 ? (seconds / 3600) + " 小时"
+      : seconds % 60 === 0 ? (seconds / 60) + " 分钟" : seconds + " 秒";
+    hint.textContent = `当前：最多重试 ${retry.max_retries} 次、每次间隔 ${wait(retry.retry_interval_s)}；` +
+      `全部失败后等 ${wait(retry.exhausted_wait_s)} 重置次数并自动续跑原任务` +
+      `（最多自动续接 ${retry.auto_recover_rounds ?? 24} 轮，之后留给主人裁决）。`;
+  }
+}
+async function saveModelRetry() {
+  if (modelBusy || !modelCatalog) return;
+  const raw = {
+    max_retries: document.getElementById("model-retry-max").value,
+    retry_interval_s: document.getElementById("model-retry-interval").value,
+    exhausted_wait_s: document.getElementById("model-retry-wait").value,
+  };
+  const ranges = {max_retries: [0, 50], retry_interval_s: [0, 3600], exhausted_wait_s: [10, 86400]};
+  const names = {max_retries: "最多重试次数", retry_interval_s: "重试间隔", exhausted_wait_s: "耗尽后等待"};
+  const body = {};
+  for (const [key, text] of Object.entries(raw)) {
+    const value = Number(text);
+    const [low, high] = ranges[key];
+    // number 输入框清空/非法时 value 是 ""，Number("")===0——不拦会静默存 0（M100 审查）
+    if (!/^-?\d+$/.test(text.trim()) || !(low <= value <= high)) {
+      document.getElementById("model-message").textContent =
+        `「${names[key]}」需为 ${low}–${high} 的整数，请改正后再保存。`;
+      return;
+    }
+    body[key] = value;
+  }
+  await modelAction(() => api("POST", "/api/models/retry-policy", body), "重试策略已保存，下一次模型失败时生效");
 }
 
 function addMsg(text, who, opts = {}) {

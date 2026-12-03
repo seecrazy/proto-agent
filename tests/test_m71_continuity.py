@@ -169,11 +169,11 @@ def test_process_death_resumes_same_autonomous_run_without_replaying_tools(tmp_p
 
 @pytest.mark.parametrize("stage", ["decision", "verification"])
 def test_transient_model_failure_continues_only_missing_stage(tmp_path, monkeypatch, stage):
-    monkeypatch.setattr(dispatcher, "_MODEL_RETRY_DELAYS", (0.0,))
     error = TimeoutError("offline fixture")
     model = Model([WRITE, error, DONE] if stage == "decision" else [WRITE, DONE],
                   [error, PASS] if stage == "verification" else [PASS])
     fleet, agent = member(tmp_path, model)
+    fleet.runs.retry_policy.configure(max_retries=1, retry_interval_s=0)   # M100：节奏可配，等价旧 (0.0,)
     initial, _ = start_autonomous(fleet, agent)
     counter = tmp_path / "effects.txt"
     record_writes(agent, counter)
@@ -196,11 +196,11 @@ def test_transient_model_failure_continues_only_missing_stage(tmp_path, monkeypa
 
 @pytest.mark.parametrize("issue", ["limited", "auth"])
 def test_manual_continue_requires_valid_safe_receipt_after_model_retries(tmp_path, monkeypatch, issue):
-    monkeypatch.setattr(dispatcher, "_MODEL_RETRY_DELAYS", (0.0,))
     failure = TimeoutError("offline fixture")
     errors = [failure, failure] if issue == "limited" else [HTTPError("https://example.invalid", 401, "private", {}, None)]
     model = Model([WRITE, *errors, DONE], [PASS])
     fleet, agent = member(tmp_path, model)
+    fleet.runs.retry_policy.configure(max_retries=1, retry_interval_s=0)   # M100：节奏可配，等价旧 (0.0,)
     start_autonomous(fleet, agent)
     counter = tmp_path / "effects.txt"
     record_writes(agent, counter)

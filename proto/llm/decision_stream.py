@@ -231,19 +231,24 @@ class _Decision:
         if self.finish != tool_finish and self.finish not in text_finishes:
             raise ModelResponseError("model_stream_interrupted", "stream")
         if self.call_index is None:
-            if self.finish == tool_finish and "".join(self.text).strip():
-                # 流声明了工具调用却没给工具块，正文却像一份决策（模型偶尔无视
-                # tool_choice 把决策当正文输出）：正文能解析就照用，解析不出才报错
-                return decision_json(parse_decision("".join(self.text)))
-            if self.finish == tool_finish:
-                raise ValueError("missing_tool_call")
-            return decision_json(parse_decision("".join(self.text)))
+            # M101：正文形状与工具参数形状同权。模型无视 tool_choice 把决策写成
+            # 正文、声明工具调用却没给工具块、正文不是合法决策——都是内容偏差，
+            # 把原文交回执行循环走「决策格式错误，请修正」的软纠偏，不再升级成
+            # 模型故障（2026-12-01 生产 39 次 model_invalid_response 全是
+            # detail=工具决策需要非空 tool 的正文形状；同一份内容从工具参数来
+            # 本就走软纠偏，只因来源不同而硬失败没有道理）。
+            text = "".join(self.text)
+            try:
+                return decision_json(parse_decision(text))
+            except (ValueError, TypeError):
+                return text[:65536]
         if self.style == "anthropic" and self.call_index is not None and not self.block_closed:
             raise ValueError("unknown_or_incomplete_decision_tool")
         value = self._decision_value()
         if value is _INVALID:
-            # 参数不是 JSON 对象：这才是协议破裂
-            raise ValueError("decision_arguments_not_json")
+            # M101：参数不是 JSON 对象——同样是内容偏差不是传输故障：把参数原文
+            # 交回，循环解析失败即软纠偏，模型能看到自己的半截 JSON 被拒。
+            return "".join(self.arguments)[:65536]
         try:
             return decision_json(value)
         except (ValueError, TypeError):
@@ -251,7 +256,11 @@ class _Decision:
             # 「决策格式错误，请修正」的软重试——不是模型故障，不触发熔断/停任务
             # （2026-11-24 生产 13:09：detail=工具决策需要非空 tool）
             if isinstance(value, dict):
-                return json.dumps(value, ensure_ascii=False, allow_nan=False)[:65536]
+                # 回退 dumps 不带 allow_nan=False：参数里混着 NaN/Infinity 字面量时
+                # decision_json 已因此抛错，再严格 dumps 会在 except 里二次抛出漏成
+                # 硬失败（M101 审查）。循环层的 parse_decision 有 _reject_constant，
+                # 会拒掉并软纠偏。
+                return json.dumps(value, ensure_ascii=False)[:65536]
             raise
 
     def _decision_value(self):
@@ -360,7 +369,14 @@ def read_decision(response, style, *, started, timeout, first_event, cancelled):
                 parts.append(chunk)
             if response.length not in (None, 0):
                 raise ModelResponseError("model_stream_interrupted", reader.stage)
-            decision.feed(json.loads(b"".join(parts)), complete=True)
+            body = b"".join(parts)
+            try:
+                decision.feed(json.loads(body), complete=True)
+            except (ValueError, TypeError):
+                # M101：200-JSON 体不是合法决策事件（error 对象、HTML 误标内容类型）
+                # ——内容偏差，原文交回软纠偏；真正的传输截断上面已按 length 拦住。
+                # 注意 feed 里的 _provider_error 抛的是 ModelResponseError，不受此影响。
+                return body.decode("utf-8", "replace")[:65536], None
         elif content_type == "text/event-stream":
             for data in reader.events():
                 if style == "openai" and data.strip() == b"[DONE]":
@@ -377,7 +393,10 @@ def read_decision(response, style, *, started, timeout, first_event, cancelled):
         result = decision.result()
         reader.check(force_cancel=True)
         if decision.extra_calls:
-            result = decision_json(dict(json.loads(result), _extra_calls=decision.extra_calls))
+            try:
+                result = decision_json(dict(json.loads(result), _extra_calls=decision.extra_calls))
+            except (ValueError, TypeError):
+                pass        # 第一个决策本身无效：原文交回软纠偏，多余决策计数随之作废
         if len(decision.usage) == 2:
             if decision.cache_read:
                 decision.usage["cache_read"] = decision.cache_read

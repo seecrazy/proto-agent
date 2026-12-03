@@ -221,3 +221,20 @@
 - **现状/风险**：sandbox-exec 仅 macOS、runsc 仅 Linux；Windows 默认失败关闭（M91 起 UI 叙事诚实），显式 subprocess 后端下每次代码执行都是 owner_only 审批——M90 实验实证约 1/3 时间耗在等主人批准。这不是 bug 是能力缺位。
 - **方案**：两条路线二选一——① WSL2 内跑 Linux 栈 + runsc（改动最小：部署文档与 instance_lock/路径边界已在 M90 验证）；② 原生 Job Object + 受限令牌后端（工程量大，需专项设计隔离边界后再接 `ISOLATED` 集合）。
 - **建议时机**：决定把 Windows 作为一等生产平台时；在此之前以 macOS/WSL2 为自主交付环境。
+
+## D34 · 熔断器与可配重试策略的节奏对齐（M100 审查登记）
+
+- **触发条件**：主人把重试策略配成「多次数+短间隔」（如 10 次×1 分钟）并期望按此节奏推进，或配短
+  `exhausted_wait_s` 依赖快速自动续接时。
+- **现状/风险**（M100 审查量化）：各 Agent 熔断器仍硬编码 `fail_threshold=3, cooldown_s=600`，且模型组
+  可故障转移错误首败即开（`immediate=can_failover`）。后果：①单模型第 3 次失败起实际间隔被熔断冷却
+  拉成 600s，10 次×1min 的预期总时长膨胀到约 82 分钟；②模型组从第一次重试起 `retry_interval_s` 即被
+  架空；③M101 已堵住「短 exhausted_wait_s 对着热熔断空烧 24 轮」（auto_recover 现会等冷却），但冷却
+  期与配置等待期不一致仍在。已同步修的相邻项：auto_recover 轮询间隔跟随 exhausted_wait_s（5–30s）、
+  UI 文案不再把熔断冷却说成「供应方明示」。
+- **方案**（需专项设计，不做午夜补丁）：候选方向——熔断阈值/冷却读取重试策略派生值
+  （如 `fail_threshold = max(3, max_retries + 1)`、`cooldown_s = clamp(exhausted_wait_s)`），或把熔断
+  降级为「连续 N 次 Run 级耗尽」的舰队级信号；必须保住熔断的抗风暴本质（多 Run/对话共享同一 Agent
+  熔断器）并给出组 failover 与 Run 重试的分层语义。设计定稿需主人拍板「配置节奏优先」还是
+  「保护优先」。
+- **建议时机**：主人实际配置高次数短间隔重试并观察到节奏不符预期时；或下一次模型可靠性专项。

@@ -18,6 +18,7 @@ from proto.coordination.coordination import CoordinationDB, CoordinationError, e
 from proto.runtime.dialogue import Dialogue
 from proto.fleet.fleet_budget import FleetBudget
 from proto.runtime.model_pressure import ModelPressure
+from proto.runtime.model_retry import AUTO_RECOVER_MAX, ModelRetryPolicy
 from proto.fleet.projects import ProjectDelivery
 from proto.exec.runcontext import current_run
 from proto.fleet.task_plans import PLAN_EXEC_KEY, TaskPlans
@@ -26,15 +27,14 @@ from proto.system.instance_lock import InstanceLock
 
 
 _KEY = re.compile(r"[A-Za-z0-9_.:-]{1,128}\Z")
-_MODEL_RETRY_DELAYS = (5, 10, 20)
 _MAX_RESTART_RESUMES = 2
 _SAFE_RESUME_REASONS = frozenset({"safe_resume_limit", "model_retry_exhausted", "safe_resume_model"})
 # 模型重试耗尽后的自动续接：失败发生在模型侧、无未知副作用，与主人点
 # "继续原任务"同语义。夜间供应商长时间限流时若无自动续接，run 会停在
 # needs_reconciliation 死等主人（2026-11-24 生产实证：02:28 停摆 5 小时
-# 零进展）。长冷却 + 每条 run 有界次数，耗尽才真正留给主人裁决。
-AUTO_RECOVER_AFTER_S = 600
-AUTO_RECOVER_MAX = 24
+# 零进展）。节奏自 M100 起可配（次数/间隔/耗尽后等待，见 model_retry.py），
+# 长冷却 + 每条 run 有界轮数（AUTO_RECOVER_MAX，自 model_retry 导入）不变，
+# 耗尽才留给主人裁决。
 
 
 def _continuation(run):
@@ -150,6 +150,7 @@ class RunCoordinator:
         self.dialogue = Dialogue(self.database)
         self.budget = FleetBudget(self.database)
         self.model_pressure = ModelPressure(self.database)
+        self.retry_policy = ModelRetryPolicy(self.database)
         self.companies = CompanyDirectory(manager, self.database)
         self.projects = ProjectDelivery(self)
         self.task_plans = TaskPlans(self)
@@ -338,9 +339,10 @@ class RunCoordinator:
     def auto_recover(self):
         """模型重试耗尽的 needs_reconciliation 自动续接（主人零介入的
         夜间续航）。只碰 reason=model_retry_exhausted 且会话可安全恢复
-        的 run；每条 run 最多 AUTO_RECOVER_MAX 次，冷却 AUTO_RECOVER_AFTER_S。
+        的 run；每条 run 最多 AUTO_RECOVER_MAX 次，冷却时长用重试策略的
+        exhausted_wait_s（M100 起可配）。
         """
-        deadline = time.time() - AUTO_RECOVER_AFTER_S
+        deadline = time.time() - self.retry_policy.snapshot()["exhausted_wait_s"]
         with self.database.connect() as connection:
             rows = connection.execute("""
                 SELECT id, agent_id, generation, updated_at,
@@ -358,6 +360,12 @@ class RunCoordinator:
             try:
                 agent = self.manager.get(row["agent_id"])
                 if agent is None:
+                    continue
+                # 熔断/限流还在冷却期就不叫醒：短 exhausted_wait_s 配置下，
+                # 对着热熔断反复唤醒只会立刻再耗尽，把 24 轮自动续接空烧光
+                #（M100 审查）；等冷却过了再续。
+                model = agent.model_status()
+                if model.get("waiting") and (model.get("retry_at") or 0) > time.time():
                     continue
                 with self.database.connect(write=True) as connection:
                     run = self._get_locked(connection, row["id"])
@@ -481,7 +489,10 @@ class RunCoordinator:
                         continue
                     now = time.time()
                     if now >= self._next_auto_recover:
-                        self._next_auto_recover = now + 30.0
+                        # 轮询间隔跟随配置的耗尽等待：exhausted_wait_s 配到 10s 时
+                        # 固定 30s 轮询会让恢复滞后三倍（M100 审查），但不低于 5s。
+                        self._next_auto_recover = now + max(5.0, min(
+                            30.0, self.retry_policy.snapshot()["exhausted_wait_s"]))
                         self.auto_recover()
                 except Exception as exc:
                     record_execution("runtime_error", stage="dispatcher", exception_type=type(exc).__name__)
@@ -693,14 +704,16 @@ class RunCoordinator:
         if code == "model_route_busy":
             resumed["retry_at"] = time.time() + 2
             return "queued", "model_retry_wait", resumed
-        limit = 1 if code == "model_request_failed" else len(_MODEL_RETRY_DELAYS)
+        policy = self.retry_policy.snapshot()
+        # 原因不明的失败保守重试 1 次，但不能越过主人明确设的 0（M100 审查）
+        limit = min(1, policy["max_retries"]) if code == "model_request_failed" else policy["max_retries"]
         if code not in TRANSIENT_MODEL_REASONS and code != "model_request_failed":
             return "needs_reconciliation", "safe_resume_model", resumed
         if attempts >= limit:
             return "needs_reconciliation", "model_retry_exhausted", resumed
         deadline = result.get("retry_at") or agent.model_status()["retry_at"] or 0
         resumed.update(model_retries=attempts + 1, retry_at=max(
-            time.time() + _MODEL_RETRY_DELAYS[attempts], deadline))
+            time.time() + policy["retry_interval_s"], deadline))
         return "queued", "model_retry_wait", resumed
 
     @staticmethod

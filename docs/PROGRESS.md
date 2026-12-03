@@ -2,6 +2,22 @@
 
 > 当前完整方案统一阅读 [DESIGN.md](DESIGN.md)。本文件只记录里程碑、实现状态与验证证据，不作为第二份设计。
 
+## M101 — 决策内容偏差软纠偏：失败分类边界归位，根治「从未闭环」（2026-12-03，主人质询机制 vs bug）
+
+- **归因（用户问：为何 ZCode 多轮没事、proto-agent 从未闭环）**：proto-win-lab 全量日志实证——14 次模型失败里 13 次是 `model_invalid_response / detail=工具决策需要非空 tool`，30 个 run 0 个 succeeded。根因是**失败分类边界放错层**：同一份缺 `tool` 的决策，从工具参数来走「决策格式错误，请修正」软纠偏（2026-11-24 修），从正文来却硬失败成模型故障 → 熔断/重试/停车；而重试与自动续接只是换个时间在**同一上下文**再撞一次，救不了内容类重复犯错。ZCode 类 harness 之所以稳，是把这类偏差当观察回喂、模型当场改。结论：机制问题（边界错层）而非孤立 bug。
+- **根治（`proto/llm/decision_stream.py` + `proto/exec/agentic.py`）**：传输层才 raise（流截断/超时/供应方 error 对象/事件序列错乱/输出截断各自保留原通道）；内容层一律原文交回执行循环软纠偏——①正文形状（决策写成文本、缺 tool、闲聊、空回复）；②声明工具调用却没给工具块；③工具参数不是合法 JSON（半截 JSON 交回，模型能看到自己错在哪）；④200-JSON 体不是决策事件；⑤多余决策合并处第一决策无效时不再二次硬失败。空回复的纠偏文案改「回复为空或不可解析」。安全性质不变：无效决策构造不出可执行动作（测试锁死）。
+- **验证**：`tests/test_m101_decision_soft_repair.py` 新增 12 例（正文缺 tool 原文交回/声明无块/闲聊/半截 JSON/坏 JSON 体/空回复/NaN 参数软纠偏 + error 对象与流掐断仍硬失败 + **端到端：复现生产形状 → 软纠偏 → 任务 succeeded**，并用 M100 的 `max_retries=0` 证明全程零硬失败、纠偏观察确实进入下一轮提示 + 连续 3 拒升级模型故障通道、有效决策清零计数）；独立对抗审查复核后补两处——①`decision_stream` 回退 dumps 带 `allow_nan=False` 会在 except 里对 NaN 参数二次抛出漏成硬失败（已去严格位，循环层 `_reject_constant` 兜底）；②系统性坏接入烧满 `max_steps` 且熔断只见 success、组 failover 不可达（已加连续 3 拒升级 `_model_stalled("model_invalid_response")`）。两个旧边界测试按新契约改写（transport 的参数截断/空参数+多余决策从硬失败改为「原文交回且 parse 必失败」，m83 的直呼工具名非 JSON 参数同理），`never_yields_action` 的硬失败行（截断/length/供应方错误）原样保留。全量 **1466 passed / 79 skipped / 0 failed**（首轮 1 failed 为 m64 token 守卫全量负载偶发，单跑与整文件复跑均绿、与 D23 同类环境抖动；顺手把 `/api/models/pressure`、`/api/models/retry-policy` 补进该守卫参数）。
+- **真机闭环实测（2026-12-03 深夜）**：临时数据目录 + 真实智谱 key 全流程实跑——自治 auto、指派写文件任务。**被 key 失效挡住**：四种端点/认证头组合（anthropic `/v1/messages`、`/messages`、openai coding、openai paas）全部 401 type 1000 身份验证失败（`/messages` 的 200 是网关把路由缺失包成 200 的 `{"code":500,"msg":"404 NOT_FOUND"}`——**只看状态码会误判，必须读体**；故客户端路径维持 `/v1/messages` 不变，12-01 生产实证该路径真实可用）。同一 key 12-01 还在返回真实补全，判定为供应方侧凭证失效，需主人换/续 key 后复测。顺带实证了新边界的正确行为：网关错误体被当作决策原文软纠偏 ×3 → 升级模型故障 → 有界重试 → `needs_reconciliation`，全程不失控、不烧满步骤。
+
+## M100 — 失败重试策略可配：次数/间隔/耗尽后等待并重置（2026-12-03，主人指示）
+
+- **改动**：
+  1. **策略对象**（`proto/runtime/model_retry.py` 新增）：`ModelRetryPolicy` 把原硬编码重试节奏（`_MODEL_RETRY_DELAYS=(5,10,20)`、`AUTO_RECOVER_AFTER_S=600`）拆成三个主人可配项，协调库单例表 `model_retry_config` 持久、全舰队共享：`max_retries`(0–50，默认 3)、`retry_interval_s`(0–3600，默认 10)、`exhausted_wait_s`(10–86400，默认 600——耗尽后等这么久自动重置重试次数并续跑原任务)。`configure` 严格校验：未知字段拒绝、必须 int（bool 拒）、各自量程内，失败不落任何部分写。
+  2. **调度接线**（`proto/fleet/runs.py`）：`RunCoordinator.retry_policy`；`_wait_for_model` 用配置的次数与间隔；`auto_recover` 用配置的耗尽等待。**不变的硬顶**：自动续接总轮数 24（防永远重试空转烧预算）、`model_request_failed`（原因不明）最多重试 1 次；**供应方明示的更晚恢复时刻（Retry-After/额度重置/熔断冷却）永远优先**——配置的间隔是下限不是覆盖。
+  3. **API 与 UI**：`GET /api/models` 附 `retry_policy`（含 `auto_recover_rounds` 提示用）；`POST /api/models/retry-policy` 部分更新（需令牌，400 带字段级错误码）；模型面板「模型接入」区上方新增「失败重试策略」折叠区：三个数字输入（带量程）+ 人话摘要行（"最多重试 10 次、每次间隔 1 分钟；全部失败后等 30 分钟重置次数并自动续跑原任务（最多自动续接 24 轮…）"）+ 保存按钮；8 秒轮询不覆盖正在编辑的输入（`document.activeElement` 判定）。
+- **验证**：`tests/test_m100_model_retry.py` 新增（默认值对齐旧量级 / 用户口述例 10 次·60s·1800s 配置与重启持久 / 9 组非法输入逐项拒绝且无部分写 / 假时钟下 `_wait_for_model` 用配置的 7s 而非旧 5s / Retry-After 90s 优先于 1s 间隔 / max_retries=0 一次即耗尽、exhausted_wait_s 门控 auto_recover 并重置 model_retries / API 401·400·200·重启保持 / 前端契约含轮询防覆盖）；m71×2 与 decision transport×2 的 `_MODEL_RETRY_DELAYS` 桂点改为 `retry_policy.configure(...)`（M81 的 `AUTO_RECOVER_MAX` 导入不变）；m64 Node 桩扩元素与断言。浏览器实测：默认渲染 3/10/600、保存用户示例后摘要变「1 分钟/30 分钟」、越界值 400 且已存策略不变、整页刷新后保持、并行开关共存、0 JS 报错并截图。全量 **1456 passed / 79 skipped / 0 failed**（首轮 1 failed 为 test_structure 的 runtime 模块集守卫按设计拦下新模块——`model_retry` 与 `model_pressure` 同类，已注册进白名单后复跑通过）。
+- **对抗审查修复（M100 专项审查返回后）**：① `configure` 改为持锁落盘、写库成功才改内存（并发部分更新不再旧盖新、写库失败不再内存/磁盘分裂）；② `POST /api/models/retry-policy` 收 `{"self":1}` 撞形参名返回 400 而非 500；③ `max_retries=0` 时原因不明失败也不再多试 1 次（`min(1, max_retries)`）；④ auto_recover 对熔断冷却中的 Agent 不唤醒续接（短 exhausted_wait_s 不再对着热熔断空烧 24 轮配额），轮询间隔跟随配置（5–30s 钳位）；⑤ 前端空输入/非法输入不再静默存 0（number 框 `Number("")===0` 陷阱），改为就地中文提示；间隔 0 不再显示「0 小时」；`#model-retry` 折叠标题补齐与另两折叠区一致的样式；UI 文案把「熔断冷却」从「供应方明示」改为如实描述。**熔断器×重试策略的深层节奏冲突登记 D34**（高次数短间隔配置下熔断把实际间隔拉成 600s，需专项设计而非补丁）。终全量 **1471 passed / 79 skipped / 1 failed**——唯一 failed 为 m65 HTTP 桩测试全量负载偶发（单跑 1.98s 绿）；当日三个不同 HTTP 桩测试（m64 token 守卫×2、m65）均呈「全量负载偶发+单跑必绿」，与 D23 同类环境噪声，非回归。
+
 ## M99 — 同密钥按 Agent 并行可配（2026-12-03，主人指示：提示风险即可）
 
 - **改动**：

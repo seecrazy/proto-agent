@@ -520,7 +520,8 @@ def test_breakers_are_per_agent_and_configuration(tmp_path, endpoint):
 
 @pytest.mark.parametrize("method,path", [("GET", "/api/models"), ("POST", "/api/models"),
                                          ("POST", "/api/models/select"), ("POST", "/api/models/reload"),
-                                         ("POST", "/api/models/test")])
+                                         ("POST", "/api/models/test"), ("POST", "/api/models/pressure"),
+                                         ("POST", "/api/models/retry-policy")])
 def test_all_model_routes_require_token(web, method, path):
     server, _, catalog = web
     status, _ = request(server, method, path, {} if method == "POST" else None, authenticated=False)
@@ -620,14 +621,17 @@ for (const identity of ["model-key", "model-clear-key", "model-main", "model-fas
                        "model-name", "model-style", "model-base", "model-id", "model-key-label", "model-message", "model-execution-mode",
                        "model-group", "model-group-name", "model-group-add", "model-group-members",
                        "model-selection-now", "model-group-count", "model-profile-hint",
-                       "model-preset", "model-test-result"])
+                       "model-preset", "model-test-result", "model-parallel",
+                       "model-retry-max", "model-retry-interval", "model-retry-wait", "model-retry-hint"])
   elements[identity] = {value: "", textContent: "", innerHTML: "", checked: false, className: ""};
 elements["model-panel"] = {querySelectorAll: () => [], showModal() {}, close() {}};
-const document = {getElementById: identity => elements[identity]};
+const document = {getElementById: identity => elements[identity], activeElement: null};
 const esc = value => value.replaceAll("<", "&lt;");
 const calls = [];
 let reject = false;
 const state = {revision: 7, selection: {main: "alpha", fast: null},
+               pressure: {parallel_per_agent: false},
+               retry_policy: {max_retries: 3, retry_interval_s: 10, exhausted_wait_s: 600, auto_recover_rounds: 24},
                profiles: [{id: "alpha", name: "<private>", model: "m", api_style: "openai", base_url: "http://localhost", has_api_key: true},
                           {id: "beta", name: "二号", model: "b"}],
                groups: [{id: "team", name: "<编码组>", profile_ids: ["beta"]}]};
@@ -674,6 +678,18 @@ async function refreshState() {}
   assert(elements["model-group-members"].innerHTML.includes("group-member"));
   assert(elements["model-group-count"].textContent.includes("2/8"));
   assert(elements["model-group"].innerHTML.includes("1 个接入"));
+  assert.equal(elements["model-retry-max"].value, 3);          // M100：重试策略随目录渲染
+  assert.equal(elements["model-retry-interval"].value, 10);
+  assert.equal(elements["model-retry-wait"].value, 600);
+  assert(elements["model-retry-hint"].textContent.includes("最多重试 3 次"));
+  assert(elements["model-retry-hint"].textContent.includes("10 分钟"));
+  assert(elements["model-retry-hint"].textContent.includes("24 轮"));
+  elements["model-retry-max"].value = "10";
+  elements["model-retry-interval"].value = "60";
+  elements["model-retry-wait"].value = "1800";
+  await saveModelRetry();
+  assert.deepEqual(calls.at(-1), {method: "POST", path: "/api/models/retry-policy",
+    body: {max_retries: 10, retry_interval_s: 60, exhausted_wait_s: 1800}});
   reject = true;
   await saveModelGroup();
   assert.deepEqual(calls.at(-1), {method:"POST", path:"/api/models/groups",

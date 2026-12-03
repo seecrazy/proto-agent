@@ -713,10 +713,23 @@ class AgenticLoop:
                     decision.pop("_extra_calls", None)      # 只是信封上的标记，不是工具参数
             except (TypeError, ValueError) as exc:
                 session["pending_decision"] = None
-                observations.append(f"决策格式错误：{exc}；请返回合法工具对象或 done=true。")
+                rejected = int(session.get("decision_rejects") or 0) + 1
+                # 偶发偏差（模型手滑）软纠偏；连续多轮无效说明接入系统性出不了决策
+                # （如代理端点无视 tool_choice 永远回正文）——升级回模型故障通道，
+                # 恢复熔断与模型组 failover，不再烧满 max_steps 全价调用（M101 审查）。
+                if rejected >= 3:
+                    session["decision_rejects"] = 0
+                    self._save()
+                    return _finish(self._model_stalled("model_invalid_response"))
+                session["decision_rejects"] = rejected
+                detail = "回复为空或不可解析" if not str(raw).strip() else str(exc)
+                observations.append(f"决策格式错误：{detail}；请返回合法工具对象或 done=true。")
                 record_execution("model_decision_rejected", **self._agent._execution_context(),
                                  reason="model_invalid_decision", stage="decision")
+                self._save()
                 continue
+            if session.get("decision_rejects"):
+                session["decision_rejects"] = 0            # 有效决策清零：只数连续拒绝
             stopped = self._goal_stopped()
             if stopped:
                 return _finish(self._stop(stopped))

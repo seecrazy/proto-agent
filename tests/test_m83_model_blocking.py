@@ -299,15 +299,19 @@ def test_model_calling_a_real_tool_name_instead_of_the_envelope_is_recovered(wir
                                                    cancelled=lambda: ""))["tool"] == "write_file"
 
 
-def test_tool_named_call_with_non_json_arguments_stays_a_protocol_error(wire):
+def test_tool_named_call_with_non_json_arguments_returns_raw_for_soft_repair(wire):
+    # M101 边界移动：模型直呼具体工具名且参数不是 JSON——内容偏差而非传输故障，
+    # 原文交回执行循环软纠偏（构造不出可执行动作的安全性质不变）。此前判协议错误。
     from proto.llm.client import OpenAICompatClient
-    from proto.llm.errors import ModelResponseError
+    from proto.llm.decision import parse_decision
 
     wire.replies.append([openai_tool("不是 JSON{", name="write_file"),
                          openai_delta({}, "tool_calls"), sse("[DONE]")])
     client = OpenAICompatClient(wire.url, "test-key", execution_mode="native")
-    with pytest.raises(ModelResponseError, match="model_invalid_response"):
-        client.complete_decision(LOOP_SYSTEM, "task", first_event=lambda _: None, cancelled=lambda: "")
+    raw = client.complete_decision(LOOP_SYSTEM, "task", first_event=lambda _: None, cancelled=lambda: "")
+    assert raw == "不是 JSON{"
+    with pytest.raises(ValueError):
+        parse_decision(raw)
 
 
 def test_stream_promise_of_a_tool_call_without_content_falls_back_to_text(wire):
