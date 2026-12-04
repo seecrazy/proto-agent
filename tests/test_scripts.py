@@ -6,6 +6,7 @@ M78 教训：脚本移入 scripts/ 后 `cd "$(dirname "$0")"` 落在 scripts/ �
 本测试用 PATH 桩替换 python3 记录 cwd 与 argv，不起服务、不占端口。
 """
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -13,6 +14,10 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parent.parent
+
+# §8：环境不可达带理由跳过——无 bash 的 Windows 宿主（如沙盒化 CI/插件环境）
+# 会让 subprocess 直接 FileNotFoundError，不是脚本回归
+requires_bash = pytest.mark.skipif(shutil.which("bash") is None, reason="需要 bash 执行 start-console.sh")
 
 
 def _normalize_path(text):
@@ -24,6 +29,7 @@ def _normalize_path(text):
     return str(Path(text).resolve()).replace("\\", "/").lower()
 
 
+@requires_bash
 def test_start_console_runs_from_repo_root_and_forwards_args(tmp_path):
     shim = tmp_path / "bin"
     shim.mkdir()

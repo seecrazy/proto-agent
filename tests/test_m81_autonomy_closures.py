@@ -14,7 +14,8 @@ import time
 
 import pytest
 
-from proto.exec.agentic import LOOP_SYSTEM, AgenticLoop, _has_swift_sources
+from proto.exec.agentic import LOOP_SYSTEM, AgenticLoop
+from proto.exec.engineering import _has_swift_sources
 from proto.fleet.manager import AgentManager
 from proto.runtime.agent import ProtoAgent
 from proto.work.delivery import (DELIVERY_AUTO_RETRY_COOLDOWN_S, DELIVERY_AUTO_RETRY_FIRST_S,
@@ -174,8 +175,9 @@ class TestSwiftCompileRequirement:
         (tmp_path / "docs").mkdir()
         (tmp_path / "docs" / "README.md").write_text("x", encoding="utf-8")
         assert _has_swift_sources(W(), "docs", []) is False
+        # M102 起轨迹回退只认真实写入（written_path），read 的 args.path 不算
         assert _has_swift_sources(W(), "projects",
-                                   [{"args": {"path": "projects/app/A.swift"}}]) is True
+                                   [{"written_path": "projects/app/A.swift"}]) is True
 
     def test_swift_done_without_compile_not_verified(self, tmp_path):
         agent = ProtoAgent(tmp_path, llm=Scripted())

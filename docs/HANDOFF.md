@@ -4,7 +4,7 @@
 > 哪里可靠、哪里有坑、当前进行到哪。设计细节看 [DESIGN.md](DESIGN.md)，进度看
 > [PROGRESS.md](PROGRESS.md)，风险账本看 [DEBT.md](DEBT.md)；本文只讲「接手需要的操作事实」。
 >
-> 更新：2026-12-03（M99：模型面板可配「同一密钥按 Agent 并行」——各 Agent 独立在途单飞，限流/额度冷却仍按凭据共享，含风险提示；M98：审批策略按安全等级可配；M96/M97 见修复清单）。
+> 更新：2026-12-04（M102：确定性验收推广到 Python/TS 工具链，done 时点重估工程事实——D22 主体偿还；M101：决策内容偏差软纠偏；M98–M100 见修复清单）。
 >
 > **维护约定**：改了行为就同步改本文——修复清单补一行、边界变化改说法、完成的事项从
 > 「下一步」划掉；与 PROGRESS/DEBT 同一提交内更新，不留「下一轮再补文档」的欠账。
@@ -105,8 +105,10 @@ proto/
   `work_on_goal`→`AgenticLoop`（自主目标 24 步/片 + 重试 12 步）。
 - **工作片计数**：`goal_delivery` 里 slices（未验收片，上限 12）/stalled（零增量片，上限 2）
   /auto_retries（自动恢复上限 3）；超限 blocked，活动中心可恢复。
-- **验收两级**：确定性门（missing_checks：任务要求 build/test 时必须有真实命令回执；
-  工位有 .swift 也强制编译回执）→ LLM 语义门（独立上下文）。
+- **验收两级**：确定性门（missing_checks：任务/验收契约要求 build/test 时必须有真实命令回执；
+  工位写入的 Swift/Python/TS 源码或测试文件强制真实回执——done 时点重估，磁盘现存源码
+  在工程任务/跑过命令/重试片时强制，只读分析豁免；测试回执不洗白构建——只有带输出守卫的
+  xcodebuild test 顺带算构建）→ LLM 语义门（独立上下文）。
 - **模型故障**：`model_invalid_response`/限流→熔断→M81 自动续航（冷却 10 分钟、每 run 24 次）；
   供应方额度用尽只隔离该接入并一次性告知主人（M83）。
 - **自我事实**：`self_fact_prompt` 注入 id/名称/生命周期/自治状态/**运行环境**（M91 起：
@@ -149,6 +151,7 @@ proto/
 | UI 补（2026-12-03） | 关闭交互统一：所有弹窗改为右上角 ×（共享 `.panel-close` 绝对定位，hover 反馈，标题右留白防重叠），移除自治弹窗底部行、模型接入折叠区内与各弹窗行内的「关闭」按钮（`form[method=dialog]` 改回常规文档流）；`agent-create-panel` 的 × 沿用 `id=agent-create-cancel` 兼作保存期间防误关守卫（主人指出按钮放哪都别扭） |
 | M100（2026-12-03） | 失败重试策略可配（主人要求「次数/间隔/耗尽后等待再重置」页面上可配）：`proto/runtime/model_retry.py` 新增 `ModelRetryPolicy`（协调库单例表 `model_retry_config` 持久，全舰队共享），`max_retries`(0–50,默认3)/`retry_interval_s`(0–3600,默认10)/`exhausted_wait_s`(10–86400,默认600)；`runs._wait_for_model` 与 `auto_recover` 改用配置，供应方 Retry-After/额度重置/熔断冷却仍优先（配置只是下限）；硬顶不开放：自动续接总轮数 24、`model_request_failed` 最多重试 1 次（但受 `min(1, max_retries)` 约束——主人设 0 即全不重试）；`GET /api/models` 附 `retry_policy`、`POST /api/models/retry-policy` 部分更新（`{"self":1}` 等撞名 400 不 500；configure 持锁落盘防并发丢写）；模型面板「失败重试策略」折叠区（三输入+人话摘要+空/非法输入就地中文提示不静默存 0，轮询不覆盖正在编辑的输入）；auto_recover 不唤醒熔断冷却中的 Agent、轮询间隔跟随配置（5–30s）。审查登记 **D34**：熔断器(3 次/600s)会把高次数短间隔配置的实际节奏拉长，需专项设计对齐。测试桂点：原 `_MODEL_RETRY_DELAYS` monkeypatch 改为 `retry_policy.configure(...)`（m71×2、decision transport×2），m64 Node 桩扩断言 |
 | M101（2026-12-03） | 决策内容偏差软纠偏（主人质询「为何从未闭环」→ 日志归因 13/14 同 detail、0 succeeded → 根治）：`decision_stream` 失败分类边界归位——内容偏差（决策写成正文/缺 tool/参数非 JSON/坏 JSON 体/空回复/多余决策合并失败/NaN 参数）一律原文交回执行循环走「决策格式错误，请修正」，不再升级 `model_invalid_response`；仅传输层故障（截断/超时/error 对象/事件序列错乱）保留 raise；连续 3 拒升级 `_model_stalled` 恢复熔断/组 failover（防系统性坏接入烧满步骤）；空回复纠偏文案改「回复为空或不可解析」。旧边界测试两处按新契约改写（安全性质「无效决策构造不出动作」测试锁死）；`test_m101_decision_soft_repair.py` 12 例含端到端复现生产形状 → succeeded。真机实测被 key 失效挡住（四组合全 401 type 1000；智谱网关把路由缺失包成 200+`404 NOT_FOUND` 体，探活必须读体不能只看状态码；路径维持 `/v1/messages`），待换 key 复测 |
+| M102（2026-12-04） | 确定性验收推广到 Python/TS 工具链（D22 主体偿还，服务 G2/G3；含双独立评审返工）：回执要求迁到 **done 判定点重估**（修掉 M81 入口冻结漏洞——空工位起步边写边完成整段绕过回执门，m81 的 typecheck 测试实为平凡通过）；本轮**写入**的 Swift/Python/TS 源码或测试文件**无条件**强制真实回执，磁盘现存源码与 package.json 声明脚本在工程任务（`engineering_topic` 已剥离 `\n[` 菜单污染）**或**会话跑过执行类工具/上一片因缺回执被拒时强制（只读分析豁免，`read_file` 不算写入）；回执命令补 `py_compile/compileall`、`swiftc -typecheck`、`npx tsc`、`node --check/--test`、`npx vitest run`/`npx jest`、`python -m unittest`；**测试回执不洗白构建**——只有带输出守卫的 xcodebuild test 顺带算 build，pytest/swift test/npm test 只算 test（平凡测试骗不过主代码语法错误）；`tsc --showConfig/--init/-v` 等假旗标不算回执；自写脚本（`python verify.py`/`python -c`）永不构成回执；裸词「单元测试/XCTest/pytest」只认验收契约（任务正文提这些多半是讲解）；缺回执观察附**按实际缺失项与工位形态**的最小命令（有 Package.swift 才 swift build、纯 .swift 推 swiftc -typecheck、解释器按 PATH），拒绝原因人话化（not_isolated 明确不重跑同一命令）；`inspect_build` 纯源码工位（含纯 TS/Swift）给可达命令。源码强制只作用于绑定工位的会话。改动面：`proto/exec/engineering.py`、`proto/exec/agentic.py`、`proto/skills/local-verification`。测试：`tests/test_m102_deterministic_acceptance.py` 76 例 + 旧断言按新契约改写 + m30/m70 套桩适配（m30 fixture 先设 sandbox-exec 再建 agent——run_command 能力等级在注册时固化） |
 
 测试侧：`tests/conftest.py` 的能力探测与三个显式标记（requires_symlink / requires_posix_mode_bits / requires_auto_execution_backend）；进化沙盒机制用例用 `sandbox_test_backend()`，直调用例用 `subprocess_execution`。
 
@@ -190,16 +193,18 @@ proto/
 6. **模型侧不稳**：glm-5.3 决策流多次 `model_invalid_response` → 熔断 → M81 自动续航
    按设计接手（D27 在 Windows 复现，detail 仍不足以定位根因）。
 
-## 7. 下一步（按优先级，2026-12-02 刷新）
+## 7. 下一步（按优先级，2026-12-04 刷新）
 
-1. **macOS 复跑全量**：M90/M91 生产改动全部平台分支或契约修复（POSIX 路径为恒等变换），
-   但按仓库纪律应在 macOS 实测 1475 基线未回归后才算真正关闭。
-2. **D32 Windows 隔离执行方案决策**：WSL2+runsc（推荐，复用现有后端）或 Job Object
-   原生后端——无人值守交付（G1/G4）在 Windows 上的结构性前提。
+1. **macOS 复跑全量**：M90/M91/M102 生产改动全部平台分支或契约修复（POSIX 路径为恒等变换），
+   但按仓库纪律应在 macOS 实测基线未回归后才算真正关闭；m81 的 typecheck 用例在 M102 后
+   才真正检验回执门（此前是入口冻结漏洞下的平凡通过）。
+2. **D32 Windows 隔离执行方案决策**：WSL2+runsc（推荐，复用现有后端；本机 2026-12-04 探测
+   WSL 未安装）或 Job Object 原生后端——无人值守交付（G1/G4）在 Windows 上的结构性前提；
+   M102 后 Windows 无后端时回执门诚实 awaiting_retry，不放行也不误导。
 3. D27 `model_invalid_response`：按 detail 分类积累样本（M90 实验新增 Windows 样本：
    glm-5.3 Anthropic 端点决策流多次触发熔断）。
-4. D11/D22 通用确定性验收推广到 Python/JS 工具链（当前强制编译回执只覆盖 Swift；
-   M90 实验里 Agent 自写 verify.py 自证的口子仍在）。
+4. ~~D11/D22 通用确定性验收推广到 Python/JS 工具链~~（M102 偿还主体，2026-12-04）；
+   剩余窄尾（语义质量 LLM 判定 + 三条件交集漏网）并入 D11 专项。
 5. D10 授权不一致：pyproject(MIT) vs LICENSE(AGPL-3.0)，权利人定夺后统一。
 6. D33 per-agent 模型覆盖：选择当前是舰队级（面板语境易误解）；舰队分工明确后按「舰队默认+成员覆盖」模式实施。
 
@@ -218,6 +223,7 @@ proto/
 | 进化沙盒机制（评分/归档/超时） | `Sandbox(timeout_s=…, backend=sandbox_test_backend())`（机制不需要真隔离） |
 | Windows 上的 CLI 桩 | 写 `.cmd`（`@echo` 出标记串；Popen 可执行），POSIX 分支保留 sh 桩 |
 | 回环 HTTP 测试的请求助手 | 头里带 `Connection: close`——Windows keep-alive 拆除会丢响应，且**非幂等 POST 不可重试** |
+| 在 ZCode 宿主内跑全量 | conftest 的 `pytest_configure` 会把 Electron fallback 垫片目录（`node-fallback`）从 PATH 剥离——`node.CMD` 过不了内联 `-e` harness 的 cmd 引号重排（stdout/stderr 丢失，2026-12-04 两次宿主全量实证）；被剥后 Node UI 用例走既有「Node is not installed」skip，PATH 里真实 node.exe 不受影响 |
 
 踩过的坑（别再踩）：反斜杠别进锚点字符串（工具链传输会吃掉一层）；装饰类方法时锚点要带
 缩进；`str(relative_to(...))` 在 Windows 出反斜杠——契约路径一律 `as_posix()`。

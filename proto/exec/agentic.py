@@ -18,8 +18,9 @@ from typing import Dict, List
 from proto.exec.context import (ContextError, create_context, instructions_for_call,
                                 render_context)
 from proto.exec.checkpoints import SCHEMA_VERSION
-from proto.exec.engineering import (engineering_topic, inspect_build, missing_checks,
-                                    requested_checks, verification_receipt)
+from proto.exec.engineering import (engineering_topic, inspect_build, minimal_check_hint,
+                                    missing_checks, requested_checks, source_requirements,
+                                    verification_receipt)
 from proto.exec.exploration import bind_explorer, investigate
 from proto.exec.subagent import bind_subagent
 from proto.exec.plan_evidence import EvidenceError, OutputEvidence
@@ -100,26 +101,6 @@ def _clip(registry, tool: str, text: str) -> str:
 def _overlap(a: str, b: str) -> bool:
     from proto.memory.stream import _tokens
     return bool(_tokens(a) & _tokens(b))
-
-
-def _has_swift_sources(workspace, directory, trace) -> bool:
-    """工位里是否已有 Swift 源码：磁盘现存（含子目录，封顶扫描）或本轮轨迹
-    写过 .swift。D22 的工程事实判定——不依赖任务措辞。"""
-    root = getattr(workspace, "root", None)
-    if root is not None and directory:
-        try:
-            base = (Path(root) / str(directory)).resolve()
-            base.relative_to(Path(root).resolve())
-            for index, path in enumerate(base.rglob("*.swift")):
-                if index >= 64:
-                    break
-                return True
-        except (OSError, ValueError):
-            pass
-    for step in trace or []:
-        if str((step.get("args") or {}).get("path") or "").endswith(".swift"):
-            return True
-    return False
 
 
 class AgenticLoop:
@@ -569,7 +550,10 @@ class AgenticLoop:
                 "id": f"loop-{uuid.uuid4().hex}", "schema_version": SESSION_SCHEMA_VERSION,
                 "variant_id": VARIANT_ID, "status": "running", "context": context,
                 "autonomous": self._autonomous,
-                "local_checks": sorted(requested_checks(context["task"])),
+                # M102：任务与验收文本都参与要求解析；裸词（单元测试/XCTest/
+                # pytest）只认验收契约——任务正文提这些词多半是在讲解（QA-01）
+                "local_checks": sorted(requested_checks(context["task"])
+                                       | requested_checks(context.get("acceptance") or "", bare_terms=True)),
                 "feedback": feedback, "max_steps": self.max_steps, "next_step": 0,
                 "observations": [], "trace": [], "events": [], "last_sigs": [],
                 "explore_run": 0, "pending_call": None, "pending_decision": None, "task_ids": [],
@@ -595,13 +579,30 @@ class AgenticLoop:
         delivery = session.get("delivery")
         directory = session["context"]["project_dir"]
         ios_required = delivery is not None and delivery["stage"] in ("build", "verify")
-        requirements = set() if ios_required else set(session.get("local_checks", []))
-        if not ios_required and "build" not in requirements and _has_swift_sources(
-                self._agent.code_workspace, directory, trace):
-            # D22（2026-11-24 生产实证）：确定性编译回执不依赖任务文本恰好
-            # 写着"编译/构建"——工位里已有 .swift 源码（含本轮写入）就必
-            # 须有真实编译回执，自写静态检查脚本不能自证实现完成。
-            requirements.add("build")
+
+        def _done_requirements() -> set:
+            """D22 泛化（M102）：确定性回执要求在 done 判定点重估。
+
+            旧实现在此处（循环入口）一次性求值——空工位起步、单片内写完
+            源码即 done 的会话永远不触发回执门（2026-12 端到端复现）。
+            工程事实优先于任务措辞：工位（project_dir）里 Swift/Python/TS
+            源码或测试文件（磁盘现存或本轮轨迹写入）就必须有真实编译/测
+            试回执，自写静态检查脚本不能自证实现完成。源码强制只作用于
+            绑定工位的自主交付链；无工位的会话级快任务主人在环，维持任
+            务文本要求 + 语义门。iOS 交付阶段走独立回执体系。"""
+            if ios_required:
+                return set()
+            checks = set(session.get("local_checks", []))
+            if directory:
+                # QA-03：会话里跑过执行类工具就不是纯阅读——磁盘工程事实无条件
+                # 计入，堵「用 run_python/run_command 落盘源码绕过写入判定」；
+                # TASTE-02：上一工作片因缺回执被拒的重试片（feedback 非空）同样
+                # 不降级放行——否则第 2 片零写入即 done 就绕过了第 1 片的回执门
+                ran_commands = any(row.get("tool") in COMMAND_TOOLS for row in trace)
+                checks |= source_requirements(self._agent.code_workspace, directory, trace, task_text,
+                                              acceptance=acceptance,
+                                              force_disk=ran_commands or bool(session.get("feedback")))
+            return checks
 
         def _finish(result: Dict) -> Dict:
             """统一出口：无论怎么结束都把接力小结写进日志（M45）。"""
@@ -741,7 +742,7 @@ class AgenticLoop:
                 result = {"summary": decision.get("summary", ""), "observations": observations,
                           "trace": trace, "acceptance": acceptance, "verified": None}
                 ios_receipt = ""
-                missing = missing_checks(requirements, trace, directory)
+                missing = missing_checks(_done_requirements(), trace, directory)
                 absence_reason = "local_verification_evidence_missing"
                 if ios_required:
                     local = [delivery.get("ios_build"), self._agent.saved_ios_build(directory)]
@@ -760,8 +761,15 @@ class AgenticLoop:
                 if missing:
                     if (session["next_step"] < self.max_steps
                             and not any(event.get("kind") == "verification_retry" for event in session["events"])):
+                        # TASTE-05：iOS 交付有独立回执体系，不注入通用语言提示误导
+                        missing_kinds = ({kind for kind, label in (("build", "本地构建"), ("test", "实际运行测试"))
+                                          if any(label in item for item in missing)} or None)
+                        hint = "" if ios_required else minimal_check_hint(
+                            self._agent.code_workspace, directory, trace, required=missing_kinds)
                         observations.append("暂不能完成：" + "；".join(missing)
-                                            + "。先核对 inspect_build 给出的实际入口，在同工位用 run_command 做最小验证。"
+                                            + "。"
+                                            + (hint if hint else "")
+                                            + "先核对 inspect_build 给出的实际入口，在同工位用 run_command 做最小验证。"
                                             "若有真实卡点，保留命令结果，不猜环境或重跑相同失败。")
                         session["events"].append({"kind": "verification_retry", "reason": absence_reason, "step": step})
                         session["pending_decision"] = None

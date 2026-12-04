@@ -2,6 +2,20 @@
 
 > 当前完整方案统一阅读 [DESIGN.md](DESIGN.md)。本文件只记录里程碑、实现状态与验证证据，不作为第二份设计。
 
+## M102 — 确定性验收推广到 Python/TS 工具链：done 时点重估工程事实，堵死自写脚本自证（2026-12-04，服务 G2/G3，偿还 D22 主体）
+
+- **归因（打磨前对抗复现发现两个结构性漏洞）**：①M81 的 Swift 源码强制在**循环入口一次性求值**——空工位起步、单片内写完 `.swift` 即 done 的会话 requirements 恒为空，编译回执门整段被绕过（端到端复现：写 Core.swift → done → `verified=True`、轨迹零回执；m81 那条 macOS「typecheck 过门」测试实为该漏洞下 requirements 为空的平凡通过——`xcrun swiftc -typecheck` 根本不在 `command_check` 里）；②D22 只覆盖 Swift——M90 Windows 实验实证 Python 目标自写 `verify.py` 跑个 exit 0 就能自证完成。
+- **修复（`proto/exec/engineering.py` + `proto/exec/agentic.py`）**：
+  - **done 判定点重估**：回执要求从循环入口迁到 done 分支（`_done_requirements`），磁盘现存 + 本轮轨迹写入都算数，入口冻结漏洞关闭；
+  - **源码工程事实两级**：本轮**写入**的 Swift/Python/TS 源码或测试文件**无条件**强制（自己写的实现必须真编译/真跑测试）；磁盘现存源码与 `package.json` 声明的 build/test 脚本仅在工程任务（`engineering_topic`）下强制——只读分析会话（m77 形态）不因工位里本来就有代码而欠回执；`read_file` 的 args.path 不算写入；
+  - **回执命令扩展**：`python -m py_compile/compileall`、`swiftc -typecheck`（D22 方案钦定却从未实现）、`npx tsc`、`node --check/--test`、`npx vitest/jest`；**测试回执不洗白构建**——pytest/swift test 只编译被测试 import 的模块（返工轮按对抗 QA-02 收回 covers_build，仅带输出守卫的 xcodebuild test 顺带算 build），构建须 compileall/swift build/tsc 单独满足；`npm test`/`node --test` 只是脚本入口只算 test（防 package.json 里 `echo ok` 伪构建）；自写脚本（`python verify.py`/`python -c`/`node verify.js`）永不构成回执；
+  - **验收文本并入解析**：验收标准写明「单元测试/XCTest/pytest」即强制 test 回执（中文无 `\b` 边界的坑已绕开）；
+  - **出路提示**：缺回执时观察附带按语言的最小命令（`python -m compileall .` / `python -m pytest` / `npx tsc` / `swift build`），不做不给出路的密码学式拒绝；
+  - **边界**：源码强制只作用于绑定工位（project_dir）的会话；无工位的会话级快任务主人在环，维持原任务文本要求 + 语义门（避免 Windows 无后端时每个聊天小任务都被回执门卡死）。`inspect_build` 对无清单的纯源码工位补最小可达命令，不再「unrecognized」空手而归；有 Python 清单但无打包配置的工位增补 compileall 建议。
+- **双独立评审返工（2026-12-04）**：对抗 QA（3 P1 + 6 P2）与毒舌审美（3 P0 + 5 P1，首轮 2.75 分不放行）全部修复并加回归锁——①QA-01/TASTE-01：裸词「单元测试/XCTest/pytest」只认验收契约文本（任务正文提这些词多半是讲解/调研；也修掉验收文本被 `[可用方法]` 菜单 `\n[` 截断致死代码）；②QA-02：**测试回执不洗白构建**——pytest/swift test 只编译被 import 的模块，不 import 实现的平凡测试 exit 0 骗不过主代码语法错误，covers_build 收回到仅有输出守卫的 xcodebuild test；③QA-03/TASTE-02：会话跑过执行类工具、或上一工作片因缺回执被拒（feedback 非空的重试片）→ 磁盘工程事实无条件计入（堵 run_python 落盘绕过与多片重试降级）；`engineering_topic` 先剥离 `\n[` 系统注入段（菜单里的 write_tests_first 曾让任何任务恒真命中）；④TASTE-03：`tsc --showConfig/--init/-v` 不再产生假构建回执（`-v` 只在 tsc 分支拦——对 pytest 是 verbose）；⑤TASTE-05/06：`minimal_check_hint` 按实际缺失项+工位真实形态给命令（有 Package.swift 才推 swift build、纯 .swift 推 swiftc -typecheck、有声明才推 manager run、解释器按 PATH 选 python3/python、iOS 交付不注入通用提示）；`missing_checks` 拒绝原因人话化（not_isolated 明确告知不要重跑同一命令）；⑥TASTE-07：源码扫描改 os.walk 原地剪枝依赖目录；⑦P2 批：.mts/.cts/.pyw/`*_test.js`/`test.py`/`*Tests.swift` 后缀、反斜杠归一、无点文件名不算源码、`python -m unittest` 回执、旧 schema 会话写入回退、写入按工位前缀收敛、纯 TS/Swift 工位 inspect_build 给可达命令、裸 vitest（watch 模式）不算回执。
+- **验证**：`tests/test_m102_deterministic_acceptance.py` 76 例（源码事实两级判定含只读分析豁免/依赖目录忽略；新回执命令正负清单含自写脚本永不回执与假旗标拒绝；回执有效性含 not_isolated 人话拒绝；验收契约与任务文本分离解析含讲解类任务豁免；端到端：**入口冻结漏洞回归锁死**、自写 verify.py 不能过门、平凡测试洗白不了构建、compileall+pytest 回执解锁、命令落盘绕过失效、重试片不降级、最小回执提示按缺失项出现、纯 TS/Swift 工位探测有出路）。契约变化同步两处旧断言（pytest 回执 checks 维持 `["test"]`、swiftc 边界例从 `-typecheck` 换 `-parse`）；m30/m70 套桩按新交付形态补 compileall 步或换文档产物。返工后全量 **1546 passed / 79 skipped / 0 failed**（Windows .venv-win Python 3.14.10，2026-12-04；返工前两轮 1522 passed 一致）。另：在 ZCode 宿主内跑全量时，宿主注入的 Electron fallback 垫片（`node-fallback/node.CMD`）会让 3 个 Node UI 用例确定性失败（cmd 引号重排弄坏内联 `-e` harness、输出流丢失；git stash 对照确认与仓库代码无关）——conftest 的 `pytest_configure` 现按 §8 约定剥离该垫片目录，Node UI 用例带理由跳过、真实 node.exe 不受影响（垫片环境下 212 passed / 19 skipped / 0 failed 实证）。
+- **边界与剩余（D22 尾巴）**：语义质量仍由 LLM 判定（D11 未关闭）；磁盘源码强制依赖任务文本的工程词命中——既无工程词、又恰在零写入片收尾、还骗过语义门的组合仍可漏（三条件交集，登记 DEBT）；Windows 无隔离后端下回执结构性不可达（D32），行为是诚实的 awaiting_retry 而非放行。
+
 ## M101 — 决策内容偏差软纠偏：失败分类边界归位，根治「从未闭环」（2026-12-03，主人质询机制 vs bug）
 
 - **归因（用户问：为何 ZCode 多轮没事、proto-agent 从未闭环）**：proto-win-lab 全量日志实证——14 次模型失败里 13 次是 `model_invalid_response / detail=工具决策需要非空 tool`，30 个 run 0 个 succeeded。根因是**失败分类边界放错层**：同一份缺 `tool` 的决策，从工具参数来走「决策格式错误，请修正」软纠偏（2026-11-24 修），从正文来却硬失败成模型故障 → 熔断/重试/停车；而重试与自动续接只是换个时间在**同一上下文**再撞一次，救不了内容类重复犯错。ZCode 类 harness 之所以稳，是把这类偏差当观察回喂、模型当场改。结论：机制问题（边界错层）而非孤立 bug。

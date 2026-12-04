@@ -183,7 +183,8 @@ def test_recognizes_local_verification_without_treating_design_or_negative_as_ex
 @pytest.mark.parametrize("argv", [["swift", "build", "--help"], ["npm", "test", "--if-present"],
                                  ["xcodebuild", "-showsdks"], ["xcodebuild", "-dry-run", "build"],
                                  ["pytest", "--collectonly"], ["python3", "-c", "print('passed')"],
-                                 ["swiftc", "-typecheck", "App.swift", "-o", "bin"]])
+                                 # M102 起 -typecheck 是合法构建回执（D22 方案钦定），非完整编译的边界换成 -parse
+                                 ["swiftc", "-parse", "App.swift", "-o", "bin"]])
 def test_no_success_receipt_for_version_dry_run_or_printing_success(argv):
     assert command_check(argv) is None
 

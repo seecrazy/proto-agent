@@ -44,7 +44,10 @@ def dead_web():
 
 
 @pytest.fixture()
-def agent(tmp_path):
+def agent(tmp_path, monkeypatch):
+    # M102：sandbox-exec 在注册时决定 run_command 的能力等级，须先于建 agent 设好
+    monkeypatch.setenv("PROTO_EXEC_BACKEND", "sandbox-exec")
+    monkeypatch.setattr("shutil.which", lambda name: "/bin/sandbox-exec" if name == "sandbox-exec" else None)
     from proto.runtime.agent import ProtoAgent
     llm = Dev()
     llm.decisions = [
@@ -57,8 +60,20 @@ def agent(tmp_path):
 
 
 class TestProjectWorkspace:
-    def test_goal_execution_writes_into_project_dir(self, agent):
-        """目标牵引执行 → 文件落在主工位而非工作区根，首次产出即更新索引。"""
+    def test_goal_execution_writes_into_project_dir(self, agent, monkeypatch):
+        """目标牵引执行 → 文件落在主工位而非工作区根，首次产出即更新索引。
+        M102 起工位源码要有真实编译回执才能宣称「可运行代码」，脚本桩补 compileall 步。"""
+        agent.llm.decisions = [
+            {"tool": "write_file", "args": {"path": "__PROJECT__/main.py",
+                                            "content": "print('proto')"},
+             "category": "workspace_write"},
+            {"tool": "run_command", "args": {"argv": ["python", "-m", "compileall", "."],
+                                             "cwd": "__PROJECT__"},
+             "category": "workspace_write"},
+        ]
+        monkeypatch.setattr(agent.code_workspace, "run_command",
+                            lambda argv, cwd="", timeout_s=120: {"exit": 0, "stdout": "", "stderr": "",
+                                                                 "backend": "sandbox-exec"})
         agent.set_priority("开发浏览器插件")
         node = agent.goal_tree.select_executable("开发浏览器插件")
         result = agent.work_on_goal(node)

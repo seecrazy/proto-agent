@@ -144,16 +144,15 @@
 - **方案**：若未来需要共存，顶层包改名 `protoagent`（一次机械替换 + 文档同步），不建议现在做。
 - **建议时机**：出现与环境共存的真实需求时；发布到 PyPI 前必须重新评估。
 
-## D22 · 目标验收自指：Agent 自写校验脚本可自证完成（M81 部分偿还）
+## D22 · 目标验收自指：Agent 自写校验脚本可自证完成（M102 偿还主体）
 
 - **已偿还部分（M81，2026-11-24）**：`_has_swift_sources` 让工位存在 .swift 源码即强制真实编译回执（确定性门先于语义门）——写 Swift 不编译不再能过验收。生产部署后专家的执行轨迹已变为"swift build 拿真实编译错误→修类型"。
 - **已偿还部分（M82，2026-11-24）**：交付门要求的「`xcodebuild -project X.xcodeproj` 产出模拟器 .app」此前在结构上不可达——系统里没有办法生成 `.xcodeproj`。新技能 `ios-app-project` 补上后，专家在生产上第一次自己生成了工程并在沙盒内构建出 `Debug-iphonesimulator/Wengu.app`。编译错误对模型可见（M82）之后，「拿不到真实报错只好自证」的压力消失。
-- **剩余**：iOS Simulator 应用/测试证据链只对交付阶梯（build/verify stage）目标生效；非 Swift 工具链（JS/Python 等）与"验收文本钉死时附加确定性条款"的通用化仍待 D11 专项。
+- **已偿还部分（M102，2026-12-04，主体关闭）**：打磨期对抗复现发现 M81 强制在**循环入口一次性求值**——空工位起步、单片内写完源码即 done 的会话整段绕过回执门（连 m81 自己的 macOS「typecheck 过门」测试都是该漏洞下的平凡通过，`xcrun swiftc -typecheck` 从未真正产生回执）。M102 把要求迁到 **done 判定点重估**，并把工程事实推广到全工具链：本轮写入的 Swift/Python/TS 源码或测试文件无条件强制真实回执，磁盘现存源码与 package.json 声明脚本在工程任务（或会话跑过执行类工具/重试片）下强制（只读分析豁免）；回执命令补齐 `py_compile/compileall`、`swiftc -typecheck`、`npx tsc`、`node --check/--test`、`npx vitest run`/`npx jest`、`python -m unittest`；**测试回执不洗白构建**（只有带输出守卫的 xcodebuild test 顺带算构建，pytest/swift test 只算测试），自写脚本永不构成回执，缺回执附按缺失项的最小命令出路。回归 76 例（`tests/test_m102_deterministic_acceptance.py`，含双独立评审返工锁）含入口冻结漏洞与自写 verify.py 自证两条端到端锁死。详见 [PROGRESS M102](PROGRESS.md)。
+- **剩余（窄尾）**：语义质量仍由 LLM 判（D11 未关闭）；磁盘源码强制依赖任务文本命中工程词——「任务与验收文本均无工程词 + 恰在零写入片收尾 + 骗过语义门」三条件交集仍可漏；无工位（project_dir）的会话级快任务不做源码强制（主人在环，产品边界非漏洞）。D11 的通用确定性验收器（文件/命令/退出码/断言结构化验收项）仍是独立专项。
 
-- **触发条件**：目标验收写的是「run_python 运行 check_*.py exit 0 即完成」，而脚本由同一 Agent 编写——静态正则检查全绿不等于产物真实可用。生产实证（2026-11-23）：verify_app.py 34/34 全绿，`xcrun swiftc -typecheck` 实际编译失败（`\u{}` 转义嵌插值、SeedData 未定义）；且 docs/DESIGN.md（EchoNote）与 Swift 源码（Wengu）概念漂移两套。
-- **风险**：自主交付质量靠 Agent 自觉；「完成」可以被自写脚本自证，D11 的确定性验收缺口在真实任务里兑现。
-- **方案**：验收钉死时对 Swift/iOS 等工程目标附加确定性条款（真实编译/测试回执：run_command 之 xcrun swiftc -typecheck 或 swift build exit 0）；质量门读取工具回执而非仅文件文本。已用主人优先级文本与聊天指引在当前目标上人工补强（概念收敛 + 真实编译回执），机制化改造未做。
-- **建议时机**：下一轮交付质量专项（与 D11 合并处理），优先级高。
+- **触发条件（历史记录）**：目标验收写的是「run_python 运行 check_*.py exit 0 即完成」，而脚本由同一 Agent 编写——静态正则检查全绿不等于产物真实可用。生产实证（2026-11-23）：verify_app.py 34/34 全绿，`xcrun swiftc -typecheck` 实际编译失败（`\u{}` 转义嵌插值、SeedData 未定义）；且 docs/DESIGN.md（EchoNote）与 Swift 源码（Wengu）概念漂移两套。M90 Windows 实验复现同形：Python 目标自写 verify.py 自证（该口子 M102 关闭）。
+- **建议时机**：剩余窄尾并入 D11 专项。
 
 ## D23 · m76 模型组重试用例全量负载下偶发计时抖动
 
@@ -162,7 +161,8 @@
 - **方案**：给该用例的时钟/等待注入确定性（fake clock 或放宽窗口断言），与 m71 冷却计时用例一并处理。
 - **进展（2026-11-24 M83）**：测试助手 `waited` 的 4 秒等待窗放宽到 10 秒（等事件不是测速度），连续三次全量各挂一个不同用例的形态消失；该用例本身仍偶发，单跑稳定。
 - **进展（2026-12-02 M92，Windows）**：同族新目击——`test_m68_reviewed_task_plans.py::test_read_only_plan_and_concurrent_approval_execute_original_agent_once` 全量负载下约 1/6 概率失败（单跑 3/3 过，`waited` 已是 10 秒窗）。并发审批路径，疑 ThreadPoolExecutor 4 路并发下的时序窗口。下次触碰 m68 时按同一方案（确定性时钟/等待注入）处理；M92 未抓到失败断言原文（复跑即绿）。
-- **建议时机**：下次触碰 m76/m71/m68 测试时顺手修。
+- **进展（2026-12-04 M102 验证轮目击）**：`test_m65_agent_lifecycle.py::test_http_agent_rename_is_strict_and_does_not_wait_for_agent_locks` 全量/整文件负载下偶发失败（隔离跑稳定过、同文件复跑两连绿、宿主全量两过一挂）——断言本身是时序性的（改名不等锁）。与 m68 同族，下次触碰 m65 按确定性时钟方案处理。
+- **建议时机**：下次触碰 m76/m71/m68/m65 测试时顺手修。
 
 ## D26 · 交付门节奏与多轮工程目标不匹配（监督实战发现）
 

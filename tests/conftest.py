@@ -42,6 +42,18 @@ def _no_live_internet(monkeypatch):
 # 表达，不用 FAILED 污染绿灯信号；skip 的理由写清需要什么能力、怎么获得。
 
 
+def pytest_configure(config):
+    """ZCode 宿主进程会把 Electron fallback 垫片目录（node.cmd/npm.cmd）注入
+    PATH；node.CMD 过不了内联 `-e` harness 的 cmd 引号重排——stdout/stderr 丢
+    失、读线程 UnicodeDecodeError（2026-12-04 ABoost 宿主两次全量实证，stash
+    对照确认与仓库代码无关）。测试套件只认真实 node.exe：垫片目录按「未安装」
+    剥离，让既有 skip 分支带理由接管；PATH 里别处的真 node 不受影响。"""
+    parts = os.environ.get("PATH", "").split(os.pathsep)
+    kept = [item for item in parts if "node-fallback" not in item.replace("\\", "/").lower()]
+    if kept != parts:
+        os.environ["PATH"] = os.pathsep.join(kept)
+
+
 def _symlink_available() -> bool:
     with tempfile.TemporaryDirectory() as folder:
         target = os.path.join(folder, "target")

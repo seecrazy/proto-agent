@@ -156,12 +156,13 @@ def test_model_outage_pauses_automatic_runs_then_resumes_real_work(live, monkeyp
     _, breaker = agent._model_binding(agent.llm)
     breaker._opened_at -= 601
     model.failed = False
-    path = main_project(agent, goal) + "/Product.swift"
-    model.decision = {"tool": "write_file", "args": {"path": path, "content": "struct Wengu {}"}}
+    # M102：工位源码需真实编译回执；本用例考断电恢复机制，交付物换文档形态
+    path = main_project(agent, goal) + "/Product.md"
+    model.decision = {"tool": "write_file", "args": {"path": path, "content": "Wengu 规格 v1"}}
     server.manager.enqueue_ticks()
     resumed = runs.list(agent.fleet_id)[0]
     assert runs.wait(resumed["id"], timeout=5)["status"] == "succeeded"
-    assert (agent.code_workspace.root / path).read_text() == "struct Wengu {}"
+    assert (agent.code_workspace.root / path).read_text() == "Wengu 规格 v1"
     recovery_events = [event for event in runs.activity.snapshot(agent)["events"] if event["run_id"] == resumed["id"]]
     assert [event["phase"] for event in recovery_events if event["tool"] == "write_file"] == [
         "tool_start", "tool_returned", "file_written"]
